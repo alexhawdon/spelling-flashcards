@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#eef2fb" />
+    <title>Spelling Flashcards</title>
+  </head>
+  <body>
+    <header class="site-header">
+      <span class="flashcard-icon" aria-hidden="true"></span>
+      Spelling Flashcards
+    </header>
+    <main id="app"></main>
+
+    <template id="word-list-view">
+      <div class="page-heading">
+        <h1 tabindex="-1">Word list</h1>
+        <button id="practice-button" class="primary" type="button">Start session</button>
+      </div>
+
+      <section id="last-session" class="last-session" aria-labelledby="last-session-title" hidden>
+        <h2 id="last-session-title">Last session</h2>
+        <p id="last-result"></p>
+      </section>
+
+      <form class="panel word-form" novalidate>
+        <label for="spelling">Spelling</label>
+        <input id="spelling" name="spelling" required autocomplete="off" autocapitalize="off"
+          spellcheck="false" aria-describedby="spelling-error" />
+        <p id="spelling-error" class="error" role="alert"></p>
+
+        <label for="prompt-sentence">Prompt sentence <span class="optional">(optional)</span></label>
+        <input id="prompt-sentence" name="promptSentence" />
+        <button class="secondary" type="submit">Add word</button>
+      </form>
+
+      <p id="empty-list" class="muted">Add a word to start practising.</p>
+      <ul id="word-list" class="word-list" aria-label="Spellings" hidden></ul>
+    </template>
+
+    <template id="session-view">
+      <section class="panel practice-card" aria-labelledby="practice-word">
+        <p id="practice-stage" class="stage-label"></p>
+        <h1 id="practice-word" class="spelling" tabindex="-1"></h1>
+        <p id="practice-detail" class="practice-detail" hidden></p>
+
+        <button id="reveal" class="primary" type="button" hidden>Show spelling</button>
+        <div id="marks" class="marks" hidden>
+          <button id="incorrect" class="secondary" type="button">Incorrect</button>
+          <button id="correct" class="primary" type="button">Correct</button>
+        </div>
+        <p id="next-review" class="muted" hidden>Next review <time></time></p>
+      </section>
+      <div class="session-actions">
+        <button id="finish" class="secondary" type="button">Finish session</button>
+        <button id="undo" class="secondary" type="button" hidden>Undo</button>
+      </div>
+    </template>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

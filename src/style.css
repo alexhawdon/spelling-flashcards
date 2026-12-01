@@ -1,0 +1,237 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #21284b;
+  background: #eef2fb;
+  font-synthesis: none;
+  line-height: 1.5;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+}
+
+main,
+.site-header {
+  width: min(100% - 2rem, 35rem);
+  margin-inline: auto;
+}
+
+.site-header {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding-block: 1.25rem;
+  border-bottom: 1px solid #d2d9ea;
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+.flashcard-icon {
+  width: 1.3rem;
+  height: 1rem;
+  border: 2px solid #4942b4;
+  border-radius: 0.25rem;
+  box-shadow: 0.2rem 0.2rem #a8a3e4;
+}
+
+main {
+  padding-block: 1.5rem 3rem;
+}
+
+h1,
+h2,
+p {
+  margin-block: 0;
+}
+
+h1 {
+  font-size: clamp(1.75rem, 6vw, 2.4rem);
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+}
+
+.page-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.panel {
+  padding: clamp(1rem, 4vw, 1.5rem);
+  background: #fff;
+  border: 1px solid #d2d9ea;
+  border-radius: 1rem;
+  box-shadow: 0 0.3rem 1.5rem #24366e0a;
+}
+
+button,
+input {
+  min-height: 3rem;
+  border: 1px solid #8b96b0;
+  border-radius: 0.65rem;
+  font: inherit;
+}
+
+button {
+  padding: 0.55rem 1rem;
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.primary {
+  color: #fff;
+  background: #4942b4;
+  border-color: #4942b4;
+}
+
+.primary:hover {
+  background: #393391;
+}
+
+.secondary {
+  color: #29265f;
+  background: #f6f6ff;
+}
+
+.secondary:hover {
+  background: #eae9ff;
+}
+
+button:disabled {
+  color: #49516c;
+  background: #e2e6f1;
+  border-color: #a8aec3;
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 3px solid #4942b4;
+  outline-offset: 3px;
+}
+
+.word-form {
+  display: grid;
+  gap: 0.45rem;
+}
+
+label {
+  font-weight: 650;
+}
+
+.optional {
+  color: #4c5674;
+  font-weight: 400;
+}
+
+input {
+  width: 100%;
+  padding-inline: 0.7rem;
+  color: inherit;
+  background: #fff;
+}
+
+.word-form label:not(:first-child),
+.word-form button {
+  margin-top: 0.5rem;
+}
+
+.muted {
+  color: #4c5674;
+}
+
+#empty-list {
+  margin-top: 1rem;
+}
+
+.error {
+  color: #98283c;
+}
+
+.error:empty {
+  display: contents;
+}
+
+#save-error:not(:empty) {
+  margin-top: 1rem;
+}
+
+.word-list {
+  margin-block: 1rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.word-list li {
+  padding: 0.8rem 0.3rem;
+  border-bottom: 1px solid #d2d9ea;
+  overflow-wrap: anywhere;
+}
+
+.spelling {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.last-session {
+  margin-bottom: 1rem;
+  padding: 0.85rem 1rem;
+  background: #e2e3fb;
+  border-radius: 0.75rem;
+}
+
+.last-session h2 {
+  font-size: 1rem;
+}
+
+.last-session p,
+.practice-detail {
+  font-size: 1.125rem;
+}
+
+.practice-card {
+  display: grid;
+  gap: 1rem;
+  padding-top: 1.65rem;
+  text-align: center;
+}
+
+.stage-label {
+  color: #4942a0;
+  font-weight: 650;
+}
+
+.revealed {
+  padding-block: 0.65rem;
+  font-size: clamp(2.75rem, 10vw, 4.5rem);
+}
+
+.practice-detail {
+  overflow-wrap: anywhere;
+}
+
+.marks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+.session-actions {
+  display: flex;
+  gap: 0.65rem;
+  margin-top: 1rem;
+}
+
+.session-actions button {
+  flex: 1;
+}
