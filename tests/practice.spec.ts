@@ -14,7 +14,7 @@ async function revealAndMark(page: Page, mark: 'Correct' | 'Incorrect') {
   await page.getByRole('button', { name: mark, exact: true }).click();
 }
 
-test('resumes a marked session and undoes both the result and the next review', async ({ page }) => {
+test('resumes an unfinished session and undoes a marked attempt and its next review', async ({ page }) => {
   await page.clock.setFixedTime(new Date(practiceTime));
   await page.goto('/');
   await addWord(page, 'because');
@@ -85,6 +85,21 @@ test('resumes both the prompt and reveal before any attempt is marked', async ({
   await expect(page.getByRole('heading', { name: 'Last session' })).toBeHidden();
 });
 
+test('resumes a caught-up session with a word added since the last prompt', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(practiceTime));
+  await page.goto('/');
+  await addWord(page, 'because');
+  await page.getByRole('button', { name: 'Start session' }).click();
+  await revealAndMark(page, 'Correct');
+  await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
+
+  await page.reload();
+  await addWord(page, 'friend');
+  await page.getByRole('button', { name: 'Resume session' }).click();
+  await expect(page.getByRole('heading', { name: 'friend' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible();
+});
+
 test('requires a trimmed spelling and distinguishes capitalisation and accents', async ({ page }) => {
   await page.goto('/');
   const spelling = page.getByRole('textbox', { name: 'Spelling', exact: true });
@@ -102,7 +117,7 @@ test('requires a trimmed spelling and distinguishes capitalisation and accents',
   await expect(page.getByRole('listitem')).toHaveText(['Café', 'café', 'Cafe']);
 });
 
-test('re-marking an undone review uses the earlier FSRS state', async ({ page }) => {
+test('re-marking an undone review attempt uses the earlier FSRS state', async ({ page }) => {
   await page.clock.setFixedTime(new Date(practiceTime));
   await page.goto('/');
   await addWord(page, 'thought');

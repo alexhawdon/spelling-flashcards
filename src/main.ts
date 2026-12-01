@@ -1,6 +1,6 @@
 import {
-  addWord, finishSession, markAttempt, nextScheduledReview, revealSpelling, startSession,
-  undoAttempt, type Practice,
+  addWord, findWord, finishSession, markAttempt, nextScheduledReview, resumeSession,
+  revealSpelling, startSession, undoAttempt, type Practice,
 } from './practice';
 import { openPracticeDatabase, PracticeChangedError, readPractice, savePractice } from './storage';
 import './style.css';
@@ -10,7 +10,7 @@ const reviewDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeS
 
 let database: IDBDatabase;
 let saved: Awaited<ReturnType<typeof readPractice>>;
-let inSession = false;
+let view: 'word list' | 'session' = 'word list';
 let saving = false;
 
 function find<T extends Element>(selector: string, root: ParentNode = app): T {
@@ -23,7 +23,7 @@ function showError(message: string) {
   find('#save-error').textContent = message;
 }
 
-async function update(next: Practice, showSession: boolean, focus = 'h1') {
+async function saveAndRender(next: Practice, viewAfterSave = view, focus = 'h1') {
   if (saving || next === saved.practice) return;
 
   saving = true;
@@ -38,7 +38,7 @@ async function update(next: Practice, showSession: boolean, focus = 'h1') {
     saving = false;
   }
 
-  inSession = showSession;
+  view = viewAfterSave;
   render(focus);
 }
 
@@ -53,11 +53,13 @@ function renderWordList(practice: Practice) {
   practiceButton.disabled = !practice.session && !practice.words.length;
   practiceButton.addEventListener('click', () => {
     if (saving) return;
-    if (practice.session) {
-      inSession = true;
+    const now = new Date();
+    const next = practice.session ? resumeSession(practice, now) : startSession(practice, now);
+    if (next === practice) {
+      view = 'session';
       render('h1');
     } else {
-      void update(startSession(practice, new Date()), true);
+      void saveAndRender(next, 'session');
     }
   });
 
@@ -68,7 +70,7 @@ function renderWordList(practice: Practice) {
     event.preventDefault();
     try {
       const next = addWord(practice, spelling.value, promptSentence.value);
-      void update(next, false, '#spelling');
+      void saveAndRender(next, 'word list', '#spelling');
     } catch (error) {
       spellingError.textContent = (error as Error).message;
       spelling.setAttribute('aria-invalid', 'true');
@@ -108,11 +110,11 @@ function renderWordList(practice: Practice) {
 }
 
 function renderSession(practice: Practice, session: NonNullable<Practice['session']>) {
-  find('#finish').addEventListener('click', () => void update(finishSession(practice), false));
+  find('#finish').addEventListener('click', () => void saveAndRender(finishSession(practice), 'word list'));
   const undo = find<HTMLButtonElement>('#undo');
   if (session.undo) {
     undo.hidden = false;
-    undo.addEventListener('click', () => void update(undoAttempt(practice), true));
+    undo.addEventListener('click', () => void saveAndRender(undoAttempt(practice)));
   }
 
   const heading = find<HTMLElement>('#practice-word');
@@ -139,27 +141,27 @@ function renderSession(practice: Practice, session: NonNullable<Practice['sessio
   heading.textContent = spelling;
   if (session.step.name === 'prompt') {
     stage.textContent = 'Read aloud';
-    const word = practice.words.find(word => word.spelling === spelling);
+    const word = findWord(practice, spelling);
     if (word?.promptSentence) {
       detail.textContent = word.promptSentence;
       detail.hidden = false;
     }
     const reveal = find<HTMLButtonElement>('#reveal');
     reveal.hidden = false;
-    reveal.addEventListener('click', () => void update(revealSpelling(practice), true));
+    reveal.addEventListener('click', () => void saveAndRender(revealSpelling(practice)));
     return;
   }
 
   stage.textContent = 'Check the spelling';
   heading.classList.add('revealed');
   find<HTMLElement>('#marks').hidden = false;
-  find('#correct').addEventListener('click', () => void update(markAttempt(practice, true, new Date()), true));
-  find('#incorrect').addEventListener('click', () => void update(markAttempt(practice, false, new Date()), true));
+  find('#correct').addEventListener('click', () => void saveAndRender(markAttempt(practice, 'correct', new Date())));
+  find('#incorrect').addEventListener('click', () => void saveAndRender(markAttempt(practice, 'incorrect', new Date())));
 }
 
 function render(focus?: string) {
   const { practice } = saved;
-  const session = inSession ? practice.session : null;
+  const session = view === 'session' ? practice.session : null;
   const template = find<HTMLTemplateElement>(session ? '#session-view' : '#word-list-view', document);
   const error = document.createElement('p');
   error.id = 'save-error';

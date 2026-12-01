@@ -36,10 +36,14 @@ export interface Practice {
 
 const scheduler = fsrs();
 
+export function findWord(practice: Practice, spelling: string): Word | undefined {
+  return practice.words.find(word => word.spelling === spelling);
+}
+
 export function addWord(practice: Practice, spelling: string, promptSentence: string): Practice {
   spelling = spelling.trim();
   if (!spelling) throw new Error('Enter a spelling.');
-  if (practice.words.some(word => word.spelling === spelling)) {
+  if (findWord(practice, spelling)) {
     throw new Error('That spelling is already on your word list.');
   }
 
@@ -70,6 +74,16 @@ export function startSession(practice: Practice, now: Date): Practice {
   };
 }
 
+export function resumeSession(practice: Practice, now: Date): Practice {
+  const { session } = practice;
+  if (session?.step.name !== 'caught up') return practice;
+
+  const step = nextStep(practice.words, session.attempts, now);
+  if (step.name === 'caught up') return practice;
+
+  return { ...practice, session: { ...session, step } };
+}
+
 export function revealSpelling(practice: Practice): Practice {
   const { session } = practice;
   if (session?.step.name !== 'prompt') return practice;
@@ -77,14 +91,15 @@ export function revealSpelling(practice: Practice): Practice {
   return { ...practice, session: { ...session, step: { ...session.step, name: 'reveal' } } };
 }
 
-export function markAttempt(practice: Practice, correct: boolean, now: Date): Practice {
+export function markAttempt(practice: Practice, outcome: 'correct' | 'incorrect', now: Date): Practice {
   const { session } = practice;
   if (session?.step.name !== 'reveal') return practice;
 
   const { spelling } = session.step;
-  const word = practice.words.find(word => word.spelling === spelling);
+  const word = findWord(practice, spelling);
   if (!word || session.attempts.some(attempt => attempt.spelling === spelling)) return practice;
 
+  const correct = outcome === 'correct';
   const rating = correct ? Rating.Good : Rating.Again;
   const { card } = scheduler.next(word.card ?? createEmptyCard(now), now, rating);
   const words = practice.words.map(entry => entry === word ? { ...word, card } : entry);
