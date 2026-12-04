@@ -16,6 +16,8 @@ test('editing a prompt sentence keeps the marked attempt and next review', async
   await addWord(page, 'there', 'Put it over there.');
 
   await page.getByRole('button', { name: 'Start session' }).click();
+  await expect(page.getByText('Read aloud', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'there', exact: true })).toBeVisible();
   await expect(page.getByText('Put it over there.')).toBeVisible();
   await page.getByRole('button', { name: 'Correct', exact: true }).click();
   const nextReview = page.getByText(/^Next review/);
@@ -39,30 +41,32 @@ test('editing a prompt sentence keeps the marked attempt and next review', async
 
   await page.clock.setFixedTime(new Date('2026-11-25T12:10:00'));
   await page.getByRole('button', { name: 'Start session' }).click();
-  await expect(page.getByRole('heading', { name: 'there' })).toBeVisible();
+  await expect(page.getByText('Read aloud', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'there', exact: true })).toBeVisible();
   await expect(page.getByText('Are we there yet?')).toBeVisible();
 });
 
 test('rejects an active duplicate and corrects a new word in place', async ({ page }) => {
   await page.goto('/');
-  await addWord(page, 'cafe');
+  await addWord(page, 'caff');
   await addWord(page, 'Café');
+  await addWord(page, 'cafe');
   await page.getByRole('button', { name: 'Start session' }).click();
-  await expect(page.getByRole('heading', { name: 'cafe', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'caff', exact: true })).toBeVisible();
   await page.reload();
 
   const spellings = page.getByRole('list', { name: 'Spellings' }).getByRole('strong');
-  await page.getByRole('button', { name: 'Edit cafe', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit caff', exact: true }).click();
   const spelling = page.getByRole('textbox', { name: 'Spelling', exact: true });
   const save = page.getByRole('button', { name: 'Save changes' });
   await spelling.fill('  Café  ');
   await save.click();
   await expect(page.getByRole('alert').filter({ hasText: 'That spelling is already on your word list.' })).toBeVisible();
-  await expect(spellings).toHaveText(['cafe', 'Café']);
+  await expect(spellings).toHaveText(['caff', 'Café', 'cafe']);
 
   await spelling.fill('  café  ');
   await save.click();
-  await expect(spellings).toHaveText(['café', 'Café']);
+  await expect(spellings).toHaveText(['café', 'Café', 'cafe']);
   await page.getByRole('button', { name: 'Resume session' }).click();
   await expect(page.getByRole('heading', { name: 'café', exact: true })).toBeVisible();
 });
@@ -149,28 +153,41 @@ test('removes a word from practice and restores its scheduled review by editing 
   await expect(page.getByRole('heading', { name: 'through', exact: true })).toBeVisible();
 });
 
-test('a restored spelling keeps its attempt in an unfinished session', async ({ page }) => {
-  await page.clock.setFixedTime(new Date(practiceTime));
-  await page.goto('/');
-  await addWord(page, 'loose');
-  await page.getByRole('button', { name: 'Start session' }).click();
-  await page.getByRole('button', { name: 'Correct', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
-  await page.reload();
+for (const restoreBy of ['adding it', 'editing another word'] as const) {
+  test(`a spelling restored by ${restoreBy} keeps its attempt in an unfinished session`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date(practiceTime));
+    await page.goto('/');
+    await addWord(page, 'loose');
+    await page.getByRole('button', { name: 'Start session' }).click();
+    await page.getByRole('button', { name: 'Correct', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
+    await page.reload();
 
-  await page.getByRole('button', { name: 'Edit loose', exact: true }).click();
-  await page.getByRole('textbox', { name: 'Spelling', exact: true }).fill('lose');
-  await page.getByRole('button', { name: 'Save changes' }).click();
-  await expect(page.getByRole('button', { name: 'Edit lose', exact: true })).toBeVisible();
-  await addWord(page, 'loose');
+    const spelling = page.getByRole('textbox', { name: 'Spelling', exact: true });
+    const save = page.getByRole('button', { name: 'Save changes' });
+    await page.getByRole('button', { name: 'Edit loose', exact: true }).click();
+    await spelling.fill('lose');
+    await save.click();
+    await expect(page.getByRole('button', { name: 'Edit lose', exact: true })).toBeVisible();
 
-  await page.clock.setFixedTime(new Date('2026-11-25T12:10:00'));
-  await page.getByRole('button', { name: 'Resume session' }).click();
-  await expect(page.getByRole('heading', { name: 'lose', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Incorrect', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
-  await expect(page.getByText('1 of 2 correct')).toBeVisible();
-});
+    if (restoreBy === 'adding it') {
+      await addWord(page, 'loose');
+    } else {
+      await addWord(page, 'loosen');
+      await page.getByRole('button', { name: 'Edit loosen', exact: true }).click();
+      await spelling.fill('loose');
+      await save.click();
+      await expect(page.getByRole('button', { name: 'Edit loose', exact: true })).toBeVisible();
+    }
+
+    await page.clock.setFixedTime(new Date('2026-11-25T12:10:00'));
+    await page.getByRole('button', { name: 'Resume session' }).click();
+    await expect(page.getByRole('heading', { name: 'lose', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Incorrect', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
+    await expect(page.getByText('1 of 2 correct')).toBeVisible();
+  });
+}
 
 test('resuming a session and undoing an attempt both skip removed words', async ({ page }) => {
   await page.clock.setFixedTime(new Date(practiceTime));
@@ -198,6 +215,14 @@ test('resuming a session and undoing an attempt both skip removed words', async 
   await expect(caughtUp).toBeVisible();
   await page.getByRole('button', { name: 'Finish session' }).click();
   await expect(page.getByRole('region', { name: 'Last session' })).toBeHidden();
+
+  await addWord(page, 'school');
+  await page.getByRole('button', { name: 'Start session' }).click();
+  await expect(page.getByRole('heading', { name: 'school', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Correct', exact: true }).click();
+  await expect(caughtUp).toBeVisible();
+  await page.getByRole('button', { name: 'Finish session' }).click();
+
   await addWord(page, 'because');
   await page.getByRole('button', { name: 'Start session' }).click();
   await expect(page.getByRole('heading', { name: 'because' })).toBeVisible();
