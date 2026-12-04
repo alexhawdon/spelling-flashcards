@@ -57,6 +57,12 @@ test('resumes an unfinished session and undoes a marked attempt and its next rev
   await page.getByRole('button', { name: 'friend', exact: true }).click();
   await markWord(page, 'Correct');
   await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
+  await expect(page.getByText('1 of 2 correct')).toBeVisible();
+  const nextReview = page.getByText(/^Next review/).locator('time');
+  const reviewTime = new Date('2026-11-25T12:01:00');
+  await expect(nextReview).toHaveAttribute('datetime', reviewTime.toISOString());
+  const undo = page.getByRole('button', { name: 'Undo' });
+  await expect(undo).toBeVisible();
   await page.getByRole('button', { name: 'Finish session' }).click();
   const lastSession = page.getByRole('region', { name: 'Last session' });
   await expect(lastSession.getByText('1 of 2 correct')).toBeVisible();
@@ -66,9 +72,12 @@ test('resumes an unfinished session and undoes a marked attempt and its next rev
   await expect(page.getByRole('list', { name: 'Spellings' }).getByRole('strong')).toHaveText(['because', 'friend']);
   await page.getByRole('button', { name: 'Start session' }).click();
   await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
+  await expect(page.getByText('1 of 2 correct')).toBeHidden();
+  await expect(nextReview).toHaveAttribute('datetime', reviewTime.toISOString());
+  await expect(undo).toBeHidden();
   await page.getByRole('button', { name: 'Finish session' }).click();
 
-  await page.clock.setFixedTime(new Date('2026-11-25T12:01:00'));
+  await page.clock.setFixedTime(reviewTime);
   await page.getByRole('button', { name: 'Start session' }).click();
   await expect(page.getByRole('heading', { name: 'because' })).toBeVisible();
   await markWord(page, 'Correct');
@@ -158,6 +167,110 @@ test('resumes with a new word and leaves a marked word out even when due again',
   await markWord(page, 'Correct');
   await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
 });
+
+test('practises one recent word then two older words and keeps that order after resuming', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-11-17T12:00:00'));
+  await page.goto('/');
+  for (const spelling of ['friend', 'because', 'would', 'could', 'should']) {
+    await addWord(page, spelling);
+  }
+  const start = page.getByRole('button', { name: 'Start session' });
+  await start.click();
+  await expect(page.getByRole('heading', { name: 'friend', exact: true })).toBeVisible();
+  await markWord(page, 'Correct');
+  await expect(page.getByRole('heading', { name: 'because', exact: true })).toBeVisible();
+  await markWord(page, 'Incorrect');
+  await expect(page.getByRole('heading', { name: 'would', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Finish session' }).click();
+
+  await page.clock.setFixedTime(new Date(practiceTime));
+  await addWord(page, 'through');
+  await addWord(page, 'enough');
+
+  await start.click();
+  for (const spelling of ['through', 'because']) {
+    await expect(page.getByRole('heading', { name: spelling, exact: true })).toBeVisible();
+    await markWord(page, 'Correct');
+  }
+  const nextWord = page.getByRole('heading', { name: 'friend', exact: true });
+  await expect(nextWord).toBeVisible();
+  await page.getByRole('button', { name: 'Show', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'friend', exact: true })).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'Resume session' }).click();
+  await page.getByRole('button', { name: 'friend', exact: true }).click();
+
+  for (const spelling of ['friend', 'enough', 'would', 'could', 'should']) {
+    await expect(page.getByRole('heading', { name: spelling, exact: true })).toBeVisible();
+    await markWord(page, 'Correct');
+  }
+  await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
+  await expect(page.getByText('7 of 7 correct')).toBeVisible();
+});
+
+test('the rolling seven-day window excludes its boundary and practice continues with recent words', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-11-18T12:00:00.000Z'));
+  await page.goto('/');
+  await addWord(page, 'because');
+  await page.clock.setFixedTime(new Date('2026-11-18T12:00:00.001Z'));
+  await addWord(page, 'friend');
+  await page.clock.setFixedTime(new Date('2026-11-25T12:00:00.000Z'));
+  await addWord(page, 'through');
+  await addWord(page, 'enough');
+
+  await page.getByRole('button', { name: 'Start session' }).click();
+  for (const spelling of ['friend', 'because', 'through', 'enough']) {
+    await expect(page.getByRole('heading', { name: spelling, exact: true })).toBeVisible();
+    await markWord(page, 'Correct');
+  }
+  await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
+});
+
+for (const restoreBy of ['adding it', 'editing another word'] as const) {
+  test(`a word restored by ${restoreBy} gets recent priority when its review is due`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-11-17T12:00:00'));
+    await page.goto('/');
+    await addWord(page, 'through');
+    await addWord(page, 'because');
+
+    await page.clock.setFixedTime(new Date(practiceTime));
+    const start = page.getByRole('button', { name: 'Start session' });
+    const finish = page.getByRole('button', { name: 'Finish session' });
+    await start.click();
+    await expect(page.getByRole('heading', { name: 'through', exact: true })).toBeVisible();
+    await markWord(page, 'Correct');
+    await expect(page.getByRole('heading', { name: 'because', exact: true })).toBeVisible();
+    await markWord(page, 'Incorrect');
+    await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
+    await finish.click();
+
+    const editThrough = page.getByRole('button', { name: 'Edit through', exact: true });
+    await editThrough.click();
+    await page.getByRole('button', { name: 'Remove word', exact: true }).click();
+    await expect(editThrough).toBeHidden();
+    if (restoreBy === 'adding it') {
+      await addWord(page, 'through');
+    } else {
+      await addWord(page, 'threw');
+      await page.getByRole('button', { name: 'Edit threw', exact: true }).click();
+      await page.getByRole('textbox', { name: 'Spelling', exact: true }).fill('through');
+      await page.getByRole('button', { name: 'Save changes' }).click();
+      await expect(editThrough).toBeVisible();
+    }
+    await addWord(page, 'enough');
+
+    await page.clock.setFixedTime(new Date('2026-11-25T12:09:59.999'));
+    await start.click();
+    await expect(page.getByRole('heading', { name: 'enough', exact: true })).toBeVisible();
+    await finish.click();
+
+    await page.clock.setFixedTime(new Date('2026-11-25T12:10:00'));
+    await start.click();
+    await expect(page.getByRole('heading', { name: 'through', exact: true })).toBeVisible();
+    await markWord(page, 'Correct');
+    await expect(page.getByRole('heading', { name: 'because', exact: true })).toBeVisible();
+  });
+}
 
 test('requires a trimmed spelling and distinguishes capitalisation and accents', async ({ page }) => {
   await page.goto('/');

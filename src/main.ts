@@ -102,9 +102,10 @@ function renderWordList(practice: Practice) {
     event.preventDefault();
     if (saving) return;
     try {
+      const now = new Date();
       const next = editing
-        ? editWord(practice, editing.spelling, spelling.value, promptSentence.value)
-        : addWord(practice, spelling.value, promptSentence.value);
+        ? editWord(practice, editing.spelling, spelling.value, promptSentence.value, now)
+        : addWord(practice, spelling.value, promptSentence.value, now);
       void saveAndRender(next, 'word list', '#spelling');
     } catch (error) {
       spellingError.textContent = (error as Error).message;

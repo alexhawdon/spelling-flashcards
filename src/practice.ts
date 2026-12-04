@@ -4,6 +4,7 @@ interface Word {
   spelling: string;
   promptSentence: string;
   card: Card | null;
+  addedAt?: Date;
   removed?: true;
 }
 
@@ -36,6 +37,7 @@ export interface Practice {
 }
 
 const scheduler = fsrs();
+const recentWordWindow = 7 * 24 * 60 * 60 * 1000;
 
 export function findWord(practice: Practice, spelling: string): Word | undefined {
   return practice.words.find(word => word.spelling === spelling);
@@ -59,19 +61,19 @@ function validateSpelling(practice: Practice, input: string, originalSpelling?: 
   return { spelling, existing };
 }
 
-function activateWord(practice: Practice, spelling: string, promptSentence: string, existing?: Word): Practice {
+function activateWord(practice: Practice, spelling: string, promptSentence: string, now: Date, existing?: Word): Practice {
   return {
     ...practice,
     words: [
       ...practice.words.filter(word => word.spelling !== spelling),
-      { spelling, promptSentence: promptSentence.trim(), card: existing?.card ?? null },
+      { spelling, promptSentence: promptSentence.trim(), card: existing?.card ?? null, addedAt: now },
     ],
   };
 }
 
-export function addWord(practice: Practice, input: string, promptSentence: string): Practice {
+export function addWord(practice: Practice, input: string, promptSentence: string, now: Date): Practice {
   const { spelling, existing } = validateSpelling(practice, input);
-  return activateWord(practice, spelling, promptSentence, existing);
+  return activateWord(practice, spelling, promptSentence, now, existing);
 }
 
 export function removeWord(practice: Practice, spelling: string): Practice {
@@ -81,12 +83,14 @@ export function removeWord(practice: Practice, spelling: string): Practice {
   };
 }
 
-export function editWord(practice: Practice, originalSpelling: string, input: string, promptSentence: string): Practice {
+export function editWord(
+  practice: Practice, originalSpelling: string, input: string, promptSentence: string, now: Date,
+): Practice {
   const original = findWord(practice, originalSpelling);
   if (!isActiveWord(original)) return practice;
   const { spelling, existing } = validateSpelling(practice, input, originalSpelling);
   if (spelling !== originalSpelling && (original.card || existing)) {
-    return activateWord(removeWord(practice, originalSpelling), spelling, promptSentence, existing);
+    return activateWord(removeWord(practice, originalSpelling), spelling, promptSentence, now, existing);
   }
 
   const words = practice.words.map(word => word === original
@@ -100,14 +104,22 @@ export function editWord(practice: Practice, originalSpelling: string, input: st
   return { ...practice, words };
 }
 
+function isRecentWord(word: Word, now: Date): boolean {
+  if (!word.addedAt) return false;
+  const age = now.getTime() - word.addedAt.getTime();
+  return age >= 0 && age < recentWordWindow;
+}
+
 function nextStep(words: Word[], attempts: Attempt[], now: Date): SessionStep {
   const marked = new Set(attempts.map(attempt => attempt.spelling));
-  const word = words
+  const eligible = words
     .filter(word => isActiveWord(word) && !marked.has(word.spelling) && (!word.card || word.card.due <= now))
     .sort((first, second) => {
       const dueTime = (word: Word) => word.card?.due.getTime() ?? Number.MAX_VALUE;
       return dueTime(first) - dueTime(second);
-    })[0];
+    });
+  const preferRecent = attempts.length % 3 === 0;
+  const word = eligible.find(word => isRecentWord(word, now) === preferRecent) ?? eligible[0];
 
   return word ? { name: 'prompt', spelling: word.spelling } : { name: 'caught up' };
 }
