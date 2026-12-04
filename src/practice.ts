@@ -37,7 +37,8 @@ export interface Practice {
 }
 
 const scheduler = fsrs();
-const recentWordWindow = 7 * 24 * 60 * 60 * 1000;
+const recentWordWindowMs = 7 * 24 * 60 * 60 * 1000;
+const wordsPerPracticeCycle = 3;
 
 export function findWord(practice: Practice, spelling: string): Word | undefined {
   return practice.words.find(word => word.spelling === spelling);
@@ -107,7 +108,7 @@ export function editWord(
 function isRecentWord(word: Word, now: Date): boolean {
   if (!word.addedAt) return false;
   const age = now.getTime() - word.addedAt.getTime();
-  return age >= 0 && age < recentWordWindow;
+  return age >= 0 && age < recentWordWindowMs;
 }
 
 function nextStep(words: Word[], attempts: Attempt[], now: Date): SessionStep {
@@ -118,7 +119,7 @@ function nextStep(words: Word[], attempts: Attempt[], now: Date): SessionStep {
       const dueTime = (word: Word) => word.card?.due.getTime() ?? Number.MAX_VALUE;
       return dueTime(first) - dueTime(second);
     });
-  const preferRecent = attempts.length % 3 === 0;
+  const preferRecent = attempts.length % wordsPerPracticeCycle === 0;
   const word = eligible.find(word => isRecentWord(word, now) === preferRecent) ?? eligible[0];
 
   return word ? { name: 'prompt', spelling: word.spelling } : { name: 'caught up' };

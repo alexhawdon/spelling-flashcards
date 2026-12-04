@@ -13,6 +13,13 @@ async function markWord(page: Page, mark: 'Correct' | 'Incorrect') {
   await page.getByRole('button', { name: mark, exact: true }).click();
 }
 
+async function markCorrectInOrder(page: Page, spellings: string[]) {
+  for (const spelling of spellings) {
+    await expect(page.getByRole('heading', { name: spelling, exact: true })).toBeVisible();
+    await markWord(page, 'Correct');
+  }
+}
+
 async function abortNextSave(page: Page) {
   await page.evaluate(() => {
     const put = IDBObjectStore.prototype.put;
@@ -60,6 +67,7 @@ test('resumes an unfinished session and undoes a marked attempt and its next rev
   await expect(page.getByText('1 of 2 correct')).toBeVisible();
   const nextReview = page.getByText(/^Next review/).locator('time');
   const reviewTime = new Date('2026-11-25T12:01:00');
+  await expect(nextReview).toBeVisible();
   await expect(nextReview).toHaveAttribute('datetime', reviewTime.toISOString());
   const undo = page.getByRole('button', { name: 'Undo' });
   await expect(undo).toBeVisible();
@@ -73,6 +81,7 @@ test('resumes an unfinished session and undoes a marked attempt and its next rev
   await page.getByRole('button', { name: 'Start session' }).click();
   await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
   await expect(page.getByText('1 of 2 correct')).toBeHidden();
+  await expect(nextReview).toBeVisible();
   await expect(nextReview).toHaveAttribute('datetime', reviewTime.toISOString());
   await expect(undo).toBeHidden();
   await page.getByRole('button', { name: 'Finish session' }).click();
@@ -188,10 +197,7 @@ test('practises one recent word then two older words and keeps that order after 
   await addWord(page, 'enough');
 
   await start.click();
-  for (const spelling of ['through', 'because']) {
-    await expect(page.getByRole('heading', { name: spelling, exact: true })).toBeVisible();
-    await markWord(page, 'Correct');
-  }
+  await markCorrectInOrder(page, ['through', 'because']);
   const nextWord = page.getByRole('heading', { name: 'friend', exact: true });
   await expect(nextWord).toBeVisible();
   await page.getByRole('button', { name: 'Show', exact: true }).click();
@@ -200,10 +206,7 @@ test('practises one recent word then two older words and keeps that order after 
   await page.getByRole('button', { name: 'Resume session' }).click();
   await page.getByRole('button', { name: 'friend', exact: true }).click();
 
-  for (const spelling of ['friend', 'enough', 'would', 'could', 'should']) {
-    await expect(page.getByRole('heading', { name: spelling, exact: true })).toBeVisible();
-    await markWord(page, 'Correct');
-  }
+  await markCorrectInOrder(page, ['friend', 'enough', 'would', 'could', 'should']);
   await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
   await expect(page.getByText('7 of 7 correct')).toBeVisible();
 });
@@ -219,10 +222,7 @@ test('the rolling seven-day window excludes its boundary and practice continues 
   await addWord(page, 'enough');
 
   await page.getByRole('button', { name: 'Start session' }).click();
-  for (const spelling of ['friend', 'because', 'through', 'enough']) {
-    await expect(page.getByRole('heading', { name: spelling, exact: true })).toBeVisible();
-    await markWord(page, 'Correct');
-  }
+  await markCorrectInOrder(page, ['friend', 'because', 'through', 'enough']);
   await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
 });
 
