@@ -165,12 +165,21 @@ test('resumes with a new word and leaves a marked word out even when due again',
   await addWord(page, 'because');
   await page.getByRole('button', { name: 'Start session' }).click();
   await markWord(page, 'Correct');
-  await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
+  const caughtUp = page.getByRole('heading', { name: 'All caught up' });
+  const nextReview = page.getByText(/^Next review/);
+  const resume = page.getByRole('button', { name: 'Resume session' });
+  await expect(caughtUp).toBeVisible();
+  await expect(nextReview).toBeVisible();
+
+  await page.clock.setFixedTime(new Date('2026-11-25T12:10:00'));
+  await page.reload();
+  await resume.click();
+  await expect(caughtUp).toBeVisible();
+  await expect(nextReview).toBeHidden();
 
   await page.reload();
   await addWord(page, 'friend');
-  await page.clock.setFixedTime(new Date('2026-11-25T12:10:00'));
-  await page.getByRole('button', { name: 'Resume session' }).click();
+  await resume.click();
   await expect(page.getByRole('heading', { name: 'friend' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible();
   await markWord(page, 'Correct');
@@ -243,6 +252,7 @@ for (const restoreBy of ['adding it', 'editing another word'] as const) {
     await markWord(page, 'Incorrect');
     await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
     await finish.click();
+    await addWord(page, 'enough');
 
     const editThrough = page.getByRole('button', { name: 'Edit through', exact: true });
     await editThrough.click();
@@ -257,8 +267,6 @@ for (const restoreBy of ['adding it', 'editing another word'] as const) {
       await page.getByRole('button', { name: 'Save changes' }).click();
       await expect(editThrough).toBeVisible();
     }
-    await addWord(page, 'enough');
-
     await page.clock.setFixedTime(new Date('2026-11-25T12:09:59.999'));
     await start.click();
     await expect(page.getByRole('heading', { name: 'enough', exact: true })).toBeVisible();
