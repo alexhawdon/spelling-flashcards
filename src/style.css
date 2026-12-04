@@ -143,9 +143,27 @@ input {
   background: #fff;
 }
 
-.word-form label:not(:first-child),
-.word-form button {
+.word-form label[for="prompt-sentence"],
+.word-form button[type="submit"] {
   margin-top: 0.5rem;
+}
+
+.word-form h2 {
+  overflow-wrap: anywhere;
+}
+
+.word-edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.word-edit-actions button {
+  flex: 1;
+}
+
+.remove-word {
+  color: #98283c;
 }
 
 .muted {
@@ -175,9 +193,17 @@ input {
 }
 
 .word-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
   padding: 0.8rem 0.3rem;
   border-bottom: 1px solid #d2d9ea;
   overflow-wrap: anywhere;
+}
+
+.word-list li > div {
+  min-width: 0;
 }
 
 .spelling {

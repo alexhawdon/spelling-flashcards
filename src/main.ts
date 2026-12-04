@@ -1,6 +1,6 @@
 import {
-  addWord, findWord, finishSession, markAttempt, nextScheduledReview, resumeSession,
-  setPromptStep, startSession, undoAttempt, type Practice,
+  activeWords, addWord, editWord, findWord, finishSession, markAttempt, nextScheduledReview,
+  removeWord, resumeSession, setPromptStep, startSession, undoAttempt, type Practice,
 } from './practice';
 import { openPracticeDatabase, PracticeChangedError, readPractice, savePractice } from './storage';
 import './style.css';
@@ -68,9 +68,10 @@ function resultText(attempts: { correct: boolean }[]) {
 }
 
 function renderWordList(practice: Practice) {
+  const words = activeWords(practice);
   const practiceButton = find<HTMLButtonElement>('#practice-button');
   practiceButton.textContent = practice.session ? 'Resume session' : 'Start session';
-  practiceButton.disabled = !practice.session && !practice.words.length;
+  practiceButton.disabled = !practice.session && !words.length;
   practiceButton.addEventListener('click', () => {
     if (saving) return;
     const now = new Date();
@@ -86,10 +87,24 @@ function renderWordList(practice: Practice) {
   const spelling = find<HTMLInputElement>('#spelling');
   const spellingError = find('#spelling-error');
   const promptSentence = find<HTMLInputElement>('#prompt-sentence');
+  const editTitle = find<HTMLElement>('#edit-title');
+  const saveWord = find<HTMLButtonElement>('#save-word');
+  const editActions = find<HTMLElement>('#edit-actions');
+  let editing: { spelling: string; button: HTMLButtonElement } | undefined;
+  let draft: { spelling: string; promptSentence: string };
+
+  const clearSpellingError = () => {
+    spellingError.textContent = '';
+    spelling.removeAttribute('aria-invalid');
+  };
+
   find('form').addEventListener('submit', event => {
     event.preventDefault();
+    if (saving) return;
     try {
-      const next = addWord(practice, spelling.value, promptSentence.value);
+      const next = editing
+        ? editWord(practice, editing.spelling, spelling.value, promptSentence.value)
+        : addWord(practice, spelling.value, promptSentence.value);
       void saveAndRender(next, 'word list', '#spelling');
     } catch (error) {
       spellingError.textContent = (error as Error).message;
@@ -97,9 +112,20 @@ function renderWordList(practice: Practice) {
       spelling.focus();
     }
   });
-  spelling.addEventListener('input', () => {
-    spellingError.textContent = '';
-    spelling.removeAttribute('aria-invalid');
+  spelling.addEventListener('input', clearSpellingError);
+  find('#cancel-edit').addEventListener('click', () => {
+    if (saving || !editing) return;
+    const { button } = editing;
+    editing = undefined;
+    spelling.value = draft.spelling;
+    promptSentence.value = draft.promptSentence;
+    editTitle.hidden = editActions.hidden = true;
+    saveWord.textContent = 'Add word';
+    clearSpellingError();
+    button.focus();
+  });
+  find('#remove-word').addEventListener('click', () => {
+    if (editing) void saveAndRender(removeWord(practice, editing.spelling), 'word list', '#spelling');
   });
 
   const lastSession = practice.completedSessions.at(-1);
@@ -108,22 +134,41 @@ function renderWordList(practice: Practice) {
     find('#last-result').textContent = resultText(lastSession.attempts);
   }
 
-  if (practice.words.length) {
+  if (words.length) {
     find<HTMLElement>('#empty-list').hidden = true;
     const list = find<HTMLUListElement>('#word-list');
     list.hidden = false;
-    for (const word of practice.words) {
+    for (const word of words) {
       const item = document.createElement('li');
+      const details = document.createElement('div');
       const text = document.createElement('strong');
       text.className = 'spelling';
       text.textContent = word.spelling;
-      item.append(text);
+      details.append(text);
       if (word.promptSentence) {
         const clue = document.createElement('p');
         clue.className = 'muted';
         clue.textContent = word.promptSentence;
-        item.append(clue);
+        details.append(clue);
       }
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'secondary';
+      edit.textContent = 'Edit';
+      edit.setAttribute('aria-label', `Edit ${word.spelling}`);
+      edit.addEventListener('click', () => {
+        if (saving) return;
+        if (!editing) draft = { spelling: spelling.value, promptSentence: promptSentence.value };
+        editing = { spelling: word.spelling, button: edit };
+        spelling.value = word.spelling;
+        promptSentence.value = word.promptSentence;
+        editTitle.textContent = `Edit ${word.spelling}`;
+        editTitle.hidden = editActions.hidden = false;
+        saveWord.textContent = 'Save changes';
+        clearSpellingError();
+        spelling.focus();
+      });
+      item.append(details, edit);
       list.append(item);
     }
   }
@@ -141,7 +186,7 @@ function renderSession(practice: Practice, session: NonNullable<Practice['sessio
   const undo = find<HTMLButtonElement>('#undo');
   if (session.undo) {
     undo.hidden = false;
-    undo.addEventListener('click', () => void saveAndRender(undoAttempt(practice)));
+    undo.addEventListener('click', () => void saveAndRender(undoAttempt(practice, new Date())));
   }
 
   const heading = find<HTMLElement>('#practice-word');

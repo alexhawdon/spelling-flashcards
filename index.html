@@ -27,6 +27,7 @@
       </section>
 
       <form class="panel word-form" novalidate>
+        <h2 id="edit-title" hidden>Edit word</h2>
         <label for="spelling">Spelling</label>
         <input id="spelling" name="spelling" required autocomplete="off" autocapitalize="off" autocorrect="off"
           spellcheck="false" aria-describedby="spelling-error" />
@@ -34,7 +35,11 @@
 
         <label for="prompt-sentence">Prompt sentence <span class="optional">(optional)</span></label>
         <input id="prompt-sentence" name="promptSentence" />
-        <button class="secondary" type="submit">Add word</button>
+        <button id="save-word" class="secondary" type="submit">Add word</button>
+        <div id="edit-actions" class="word-edit-actions" hidden>
+          <button id="cancel-edit" class="secondary" type="button">Cancel</button>
+          <button id="remove-word" class="secondary remove-word" type="button">Remove word</button>
+        </div>
       </form>
 
       <p id="empty-list" class="muted">Add a word to start practising.</p>
