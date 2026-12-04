@@ -43,7 +43,7 @@ test('editing a prompt sentence keeps the marked attempt and next review', async
   await expect(page.getByText('Are we there yet?')).toBeVisible();
 });
 
-test('rejects an active duplicate and corrects an unmarked spelling in place', async ({ page }) => {
+test('rejects an active duplicate and corrects a new word in place', async ({ page }) => {
   await page.goto('/');
   await addWord(page, 'cafe');
   await addWord(page, 'Café');
@@ -149,7 +149,30 @@ test('removes a word from practice and restores its scheduled review by editing 
   await expect(page.getByRole('heading', { name: 'through', exact: true })).toBeVisible();
 });
 
-test('resuming and undoing a mark both skip removed words', async ({ page }) => {
+test('a restored spelling keeps its attempt in an unfinished session', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(practiceTime));
+  await page.goto('/');
+  await addWord(page, 'loose');
+  await page.getByRole('button', { name: 'Start session' }).click();
+  await page.getByRole('button', { name: 'Correct', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
+  await page.reload();
+
+  await page.getByRole('button', { name: 'Edit loose', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Spelling', exact: true }).fill('lose');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByRole('button', { name: 'Edit lose', exact: true })).toBeVisible();
+  await addWord(page, 'loose');
+
+  await page.clock.setFixedTime(new Date('2026-11-25T12:10:00'));
+  await page.getByRole('button', { name: 'Resume session' }).click();
+  await expect(page.getByRole('heading', { name: 'lose', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Incorrect', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
+  await expect(page.getByText('1 of 2 correct')).toBeVisible();
+});
+
+test('resuming a session and undoing an attempt both skip removed words', async ({ page }) => {
   await page.clock.setFixedTime(new Date(practiceTime));
   await page.goto('/');
   await addWord(page, 'because');
