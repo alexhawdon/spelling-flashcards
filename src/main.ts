@@ -1,5 +1,5 @@
 import {
-  activeWords, addWord, editWord, findWord, finishSession, markAttempt, nextScheduledReview,
+  activeWords, addWord, editWord, findWord, finishSession, isRecentWord, markAttempt, nextScheduledReview,
   removeWord, resumeSession, setPromptStep, startSession, undoAttempt, type Practice,
 } from './practice';
 import { openPracticeDatabase, PracticeChangedError, readPractice, savePractice } from './storage';
@@ -68,7 +68,7 @@ function resultText(attempts: { correct: boolean }[]) {
 }
 
 function renderWordList(practice: Practice) {
-  const words = activeWords(practice);
+  const words = activeWords(practice).reverse();
   const practiceButton = find<HTMLButtonElement>('#practice-button');
   practiceButton.textContent = practice.session ? 'Resume session' : 'Start session';
   practiceButton.disabled = !practice.session && !words.length;
@@ -136,6 +136,7 @@ function renderWordList(practice: Practice) {
   }
 
   if (words.length) {
+    const now = new Date();
     find<HTMLElement>('#empty-list').hidden = true;
     const list = find<HTMLUListElement>('#word-list');
     list.hidden = false;
@@ -146,6 +147,12 @@ function renderWordList(practice: Practice) {
       text.className = 'spelling';
       text.textContent = word.spelling;
       details.append(text);
+      if (isRecentWord(word, now)) {
+        const label = document.createElement('span');
+        label.className = 'recent-word-label';
+        label.textContent = 'Last 7 days';
+        details.append(' ', label);
+      }
       if (word.promptSentence) {
         const clue = document.createElement('p');
         clue.className = 'muted';

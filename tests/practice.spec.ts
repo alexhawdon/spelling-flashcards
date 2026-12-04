@@ -77,7 +77,7 @@ test('resumes an unfinished session and undoes a marked attempt and its next rev
 
   await page.reload();
   await expect(lastSession.getByText('1 of 2 correct')).toBeVisible();
-  await expect(page.getByRole('list', { name: 'Spellings' }).getByRole('strong')).toHaveText(['because', 'friend']);
+  await expect(page.getByRole('list', { name: 'Spellings' }).getByRole('strong')).toHaveText(['friend', 'because']);
   await page.getByRole('button', { name: 'Start session' }).click();
   await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
   await expect(page.getByText('1 of 2 correct')).toBeHidden();
@@ -286,7 +286,7 @@ test('requires a trimmed spelling and distinguishes capitalisation and accents',
 
   await addWord(page, 'café');
   await addWord(page, 'Cafe');
-  await expect(page.getByRole('list', { name: 'Spellings' }).getByRole('strong')).toHaveText(['Café', 'café', 'Cafe']);
+  await expect(page.getByRole('list', { name: 'Spellings' }).getByRole('strong')).toHaveText(['Cafe', 'café', 'Café']);
 });
 
 test('re-marking an undone review attempt uses the earlier FSRS state', async ({ page }) => {

@@ -10,6 +10,34 @@ async function addWord(page: Page, spelling: string, sentence = '') {
     .getByText(spelling.trim(), { exact: true })).toBeVisible();
 }
 
+test('shows the newest words first and labels words added in the last seven days', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-11-18T12:00:00Z'));
+  await page.goto('/');
+  await addWord(page, 'because');
+  await page.clock.setFixedTime(new Date('2026-11-24T12:00:00Z'));
+  await addWord(page, 'through');
+  await addWord(page, 'enough');
+
+  const list = page.getByRole('list', { name: 'Spellings' });
+  const recentlyAdded = list.getByRole('listitem').filter({
+    has: page.getByText('Last 7 days', { exact: true }),
+  });
+  await expect(list.getByRole('strong')).toHaveText(['enough', 'through', 'because']);
+  await expect(recentlyAdded.getByRole('strong')).toHaveText(['enough', 'through', 'because']);
+
+  await page.clock.setFixedTime(new Date('2026-11-25T12:00:00Z'));
+  await page.reload();
+  await expect(list.getByRole('strong')).toHaveText(['enough', 'through', 'because']);
+  await expect(recentlyAdded.getByRole('strong')).toHaveText(['enough', 'through']);
+  await expect(recentlyAdded.getByText('Last 7 days', { exact: true }).first()).toBeVisible();
+
+  await page.getByRole('button', { name: 'Edit because', exact: true }).click();
+  await page.getByRole('button', { name: 'Remove word', exact: true }).click();
+  await expect(list.getByRole('strong')).toHaveText(['enough', 'through']);
+  await addWord(page, 'because');
+  await expect(recentlyAdded.getByRole('strong')).toHaveText(['because', 'enough', 'through']);
+});
+
 test('editing a prompt sentence keeps the marked attempt and next review', async ({ page }) => {
   await page.clock.setFixedTime(new Date(practiceTime));
   await page.goto('/');
@@ -62,11 +90,11 @@ test('rejects an active duplicate and corrects a new word in place', async ({ pa
   await spelling.fill('  Café  ');
   await save.click();
   await expect(page.getByRole('alert').filter({ hasText: 'That spelling is already on your word list.' })).toBeVisible();
-  await expect(spellings).toHaveText(['caff', 'Café', 'cafe']);
+  await expect(spellings).toHaveText(['cafe', 'Café', 'caff']);
 
   await spelling.fill('  café  ');
   await save.click();
-  await expect(spellings).toHaveText(['café', 'Café', 'cafe']);
+  await expect(spellings).toHaveText(['cafe', 'Café', 'café']);
   await page.getByRole('button', { name: 'Resume session' }).click();
   await expect(page.getByRole('heading', { name: 'café', exact: true })).toBeVisible();
 });
@@ -101,7 +129,7 @@ test('changing a practised spelling starts it fresh and re-adding the original r
 
   await page.reload();
   await addWord(page, '  loose  ');
-  await expect(spellings).toHaveText(['lose', 'loose']);
+  await expect(spellings).toHaveText(['loose', 'lose']);
   await start.click();
   await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
   await expect(nextReview).toHaveText(originalReview);

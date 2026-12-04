@@ -206,6 +206,17 @@ input {
   min-width: 0;
 }
 
+.recent-word-label {
+  display: inline-block;
+  margin-inline-start: 0.2rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: 1rem;
+  color: #393391;
+  background: #e2e3fb;
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+
 .spelling {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
