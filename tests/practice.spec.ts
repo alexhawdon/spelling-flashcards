@@ -9,9 +9,20 @@ async function addWord(page: Page, spelling: string) {
     .getByText(spelling.trim(), { exact: true })).toBeVisible();
 }
 
-async function revealAndMark(page: Page, mark: 'Correct' | 'Incorrect') {
-  await page.getByRole('button', { name: 'Show spelling' }).click();
+async function markWord(page: Page, mark: 'Correct' | 'Incorrect') {
   await page.getByRole('button', { name: mark, exact: true }).click();
+}
+
+async function abortNextSave(page: Page) {
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      IDBObjectStore.prototype.put = put;
+      const request = put.call(this, value, key);
+      request.addEventListener('success', () => this.transaction.abort(), { once: true });
+      return request;
+    };
+  });
 }
 
 test('resumes an unfinished session and undoes a marked attempt and its next review', async ({ page }) => {
@@ -22,25 +33,29 @@ test('resumes an unfinished session and undoes a marked attempt and its next rev
 
   await page.getByRole('button', { name: 'Start session' }).click();
   await expect(page.getByRole('heading', { name: 'because' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Correct', exact: true })).toBeHidden();
-  await revealAndMark(page, 'Correct');
+  await expect(page.getByRole('button', { name: 'Show', exact: true })).toBeVisible();
+  await markWord(page, 'Correct');
   await expect(page.getByRole('heading', { name: 'friend' })).toBeVisible();
 
   await page.reload();
   await page.getByRole('button', { name: 'Resume session' }).click();
   await expect(page.getByRole('heading', { name: 'friend' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Show spelling' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Show', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(page.getByRole('heading', { name: 'because' })).toBeVisible();
+  await expect(page.getByText('Read aloud')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Incorrect', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Finish session' }).click();
 
+  await expect(page.getByRole('heading', { name: 'Word list' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Last session' })).toBeHidden();
   await page.getByRole('button', { name: 'Start session' }).click();
   await expect(page.getByRole('heading', { name: 'because' })).toBeVisible();
-  await revealAndMark(page, 'Incorrect');
+  await markWord(page, 'Incorrect');
   await expect(page.getByRole('heading', { name: 'friend' })).toBeVisible();
-  await revealAndMark(page, 'Correct');
+  await page.getByRole('button', { name: 'Show', exact: true }).click();
+  await page.getByRole('button', { name: 'friend', exact: true }).click();
+  await markWord(page, 'Correct');
   await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
   await page.getByRole('button', { name: 'Finish session' }).click();
   const lastSession = page.getByRole('region', { name: 'Last session' });
@@ -48,6 +63,7 @@ test('resumes an unfinished session and undoes a marked attempt and its next rev
 
   await page.reload();
   await expect(lastSession.getByText('1 of 2 correct')).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Spellings' }).getByRole('listitem')).toHaveText(['because', 'friend']);
   await page.getByRole('button', { name: 'Start session' }).click();
   await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
   await page.getByRole('button', { name: 'Finish session' }).click();
@@ -55,11 +71,11 @@ test('resumes an unfinished session and undoes a marked attempt and its next rev
   await page.clock.setFixedTime(new Date('2026-11-25T12:01:00'));
   await page.getByRole('button', { name: 'Start session' }).click();
   await expect(page.getByRole('heading', { name: 'because' })).toBeVisible();
-  await revealAndMark(page, 'Correct');
+  await markWord(page, 'Correct');
   await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
 });
 
-test('resumes both the prompt and reveal before any attempt is marked', async ({ page }) => {
+test('resumes the word-only reveal and returns to the prompt when tapped in landscape', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('textbox', { name: /Prompt sentence/ }).fill('Put it over there.');
   await addWord(page, 'there');
@@ -69,15 +85,27 @@ test('resumes both the prompt and reveal before any attempt is marked', async ({
   await page.reload();
   await page.getByRole('button', { name: 'Resume session' }).click();
   await expect(page.getByText('Put it over there.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Correct', exact: true })).toBeHidden();
-  await expect(page.getByRole('button', { name: 'Undo' })).toBeHidden();
-  await page.getByRole('button', { name: 'Show spelling' }).click();
   await expect(page.getByRole('button', { name: 'Correct', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeHidden();
+  const promptSize = await page.getByRole('heading', { name: 'there' })
+    .evaluate(heading => parseFloat(getComputedStyle(heading).fontSize));
+  await page.getByRole('button', { name: 'Show', exact: true }).click();
+  const revealedWord = page.getByRole('button', { name: 'there', exact: true });
+  await expect(revealedWord).toBeVisible();
+  expect(await revealedWord.evaluate(button => parseFloat(getComputedStyle(button).fontSize)))
+    .toBeGreaterThan(promptSize);
+  await expect(page.getByRole('banner')).toBeHidden();
+  await expect(page.getByRole('main')).toHaveText('there', { useInnerText: true });
 
   await page.reload();
+  await page.setViewportSize({ width: 844, height: 390 });
   await page.getByRole('button', { name: 'Resume session' }).click();
+  await expect(revealedWord).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Finish session' })).toBeHidden();
+  await page.touchscreen.tap(20, 20);
   await expect(page.getByRole('heading', { name: 'there' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Show spelling' })).toBeHidden();
+  await expect(page.getByText('Put it over there.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Show', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Incorrect', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Undo' })).toBeHidden();
   await page.getByRole('button', { name: 'Finish session' }).click();
@@ -85,19 +113,50 @@ test('resumes both the prompt and reveal before any attempt is marked', async ({
   await expect(page.getByRole('heading', { name: 'Last session' })).toBeHidden();
 });
 
-test('resumes a caught-up session with a word added since the last prompt', async ({ page }) => {
+test('supports standalone display and offers session fullscreen where available', async ({ page }) => {
+  await page.goto('/');
+  const manifestUrl = await page.locator('link[rel="manifest"]').getAttribute('href');
+  expect(manifestUrl).toBeTruthy();
+  const manifest = await page.request.get(manifestUrl!);
+  await expect(manifest).toBeOK();
+  expect(await manifest.json()).toMatchObject({ display: 'standalone' });
+
+  await addWord(page, 'maple');
+  await page.getByRole('button', { name: 'Start session' }).click();
+  await expect(page.getByRole('heading', { name: 'maple' })).toBeVisible();
+  const fullscreen = page.getByRole('button', { name: 'Full screen', exact: true });
+  if (!await page.evaluate(() => document.fullscreenEnabled)) {
+    await expect(fullscreen).toBeHidden();
+    return;
+  }
+  await fullscreen.click();
+  const exitFullscreen = page.getByRole('button', { name: 'Exit full screen', exact: true });
+  await expect(exitFullscreen).toBeVisible();
+
+  await page.getByRole('button', { name: 'Show', exact: true }).click();
+  await page.getByRole('button', { name: 'maple', exact: true }).click();
+  await expect(exitFullscreen).toBeVisible();
+  await page.getByRole('button', { name: 'Finish session' }).click();
+  await expect(page.getByRole('heading', { name: 'Word list' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
+});
+
+test('resumes with a new word and leaves a marked word out even when due again', async ({ page }) => {
   await page.clock.setFixedTime(new Date(practiceTime));
   await page.goto('/');
   await addWord(page, 'because');
   await page.getByRole('button', { name: 'Start session' }).click();
-  await revealAndMark(page, 'Correct');
+  await markWord(page, 'Correct');
   await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
 
   await page.reload();
   await addWord(page, 'friend');
+  await page.clock.setFixedTime(new Date('2026-11-25T12:10:00'));
   await page.getByRole('button', { name: 'Resume session' }).click();
   await expect(page.getByRole('heading', { name: 'friend' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible();
+  await markWord(page, 'Correct');
+  await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
 });
 
 test('requires a trimmed spelling and distinguishes capitalisation and accents', async ({ page }) => {
@@ -122,7 +181,7 @@ test('re-marking an undone review attempt uses the earlier FSRS state', async ({
   await page.goto('/');
   await addWord(page, 'thought');
   await page.getByRole('button', { name: 'Start session' }).click();
-  await revealAndMark(page, 'Correct');
+  await markWord(page, 'Correct');
   await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
   await page.getByRole('button', { name: 'Finish session' }).click();
   await expect(page.getByRole('region', { name: 'Last session' }).getByText('1 of 1 correct')).toBeVisible();
@@ -130,7 +189,7 @@ test('re-marking an undone review attempt uses the earlier FSRS state', async ({
   await page.clock.setFixedTime(new Date('2026-11-25T12:10:00'));
   await page.getByRole('button', { name: 'Start session' }).click();
   await expect(page.getByRole('heading', { name: 'thought' })).toBeVisible();
-  await revealAndMark(page, 'Incorrect');
+  await markWord(page, 'Incorrect');
   await expect(page.getByText('0 of 1 correct')).toBeVisible();
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(page.getByRole('heading', { name: 'thought' })).toBeVisible();
@@ -142,4 +201,43 @@ test('re-marking an undone review attempt uses the earlier FSRS state', async ({
   await page.clock.setFixedTime(new Date('2026-11-25T12:20:00'));
   await page.getByRole('button', { name: 'Start session' }).click();
   await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
+});
+
+test('an aborted mark or undo keeps the previous attempt and review state together', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(practiceTime));
+  await page.goto('/');
+  await addWord(page, 'through');
+  await page.getByRole('button', { name: 'Start session' }).click();
+  await expect(page.getByRole('heading', { name: 'through' })).toBeVisible();
+
+  const saveError = page.getByRole('alert').getByText(/changes could not be saved/);
+  await abortNextSave(page);
+  await markWord(page, 'Correct');
+  await expect(saveError).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'through' })).toBeVisible();
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Resume session' }).click();
+  await expect(page.getByRole('heading', { name: 'through' })).toBeVisible();
+  await page.getByRole('button', { name: 'Finish session' }).click();
+  await expect(page.getByRole('heading', { name: 'Word list' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Last session' })).toBeHidden();
+  await page.getByRole('button', { name: 'Start session' }).click();
+  await expect(page.getByRole('heading', { name: 'through' })).toBeVisible();
+  await markWord(page, 'Correct');
+  await expect(page.getByText('1 of 1 correct')).toBeVisible();
+  const nextReview = page.getByText(/^Next review/);
+  const review = await nextReview.innerText();
+
+  await abortNextSave(page);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(saveError).toBeVisible();
+  await expect(page.getByText('1 of 1 correct')).toBeVisible();
+  await expect(nextReview).toHaveText(review);
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Resume session' }).click();
+  await expect(page.getByText('1 of 1 correct')).toBeVisible();
+  await expect(nextReview).toHaveText(review);
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible();
 });

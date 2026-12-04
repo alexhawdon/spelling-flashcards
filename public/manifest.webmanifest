@@ -1,0 +1,8 @@
+{
+  "name": "Spelling Flashcards",
+  "short_name": "Spelling",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#eef2fb",
+  "theme_color": "#eef2fb"
+}

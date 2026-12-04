@@ -1,11 +1,12 @@
 import {
   addWord, findWord, finishSession, markAttempt, nextScheduledReview, resumeSession,
-  revealSpelling, startSession, undoAttempt, type Practice,
+  setPromptStep, startSession, undoAttempt, type Practice,
 } from './practice';
 import { openPracticeDatabase, PracticeChangedError, readPractice, savePractice } from './storage';
 import './style.css';
 
 const app = find<HTMLElement>('#app', document);
+const header = find<HTMLElement>('.site-header', document);
 const reviewDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
 
 let database: IDBDatabase;
@@ -21,6 +22,25 @@ function find<T extends Element>(selector: string, root: ParentNode = app): T {
 
 function showError(message: string) {
   find('#save-error').textContent = message;
+}
+
+function syncFullscreen() {
+  const isFullscreen = document.fullscreenElement === document.documentElement;
+  if (isFullscreen && view === 'word list') {
+    void document.exitFullscreen().catch(() => showError('Could not exit full screen.'));
+  }
+
+  const button = app.querySelector('#fullscreen');
+  if (button) button.textContent = isFullscreen ? 'Exit full screen' : 'Full screen';
+}
+
+async function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement === document.documentElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+  } catch {
+    showError('Could not change full screen mode.');
+  }
 }
 
 async function saveAndRender(next: Practice, viewAfterSave = view, focus = 'h1') {
@@ -111,6 +131,13 @@ function renderWordList(practice: Practice) {
 
 function renderSession(practice: Practice, session: NonNullable<Practice['session']>) {
   find('#finish').addEventListener('click', () => void saveAndRender(finishSession(practice), 'word list'));
+
+  const fullscreen = find<HTMLButtonElement>('#fullscreen');
+  if (document.fullscreenEnabled && typeof document.documentElement.requestFullscreen === 'function') {
+    fullscreen.hidden = false;
+    fullscreen.addEventListener('click', toggleFullscreen);
+  }
+
   const undo = find<HTMLButtonElement>('#undo');
   if (session.undo) {
     undo.hidden = false;
@@ -139,37 +166,50 @@ function renderSession(practice: Practice, session: NonNullable<Practice['sessio
 
   const { spelling } = session.step;
   heading.textContent = spelling;
-  if (session.step.name === 'prompt') {
-    stage.textContent = 'Read aloud';
-    const word = findWord(practice, spelling);
-    if (word?.promptSentence) {
-      detail.textContent = word.promptSentence;
-      detail.hidden = false;
-    }
-    const reveal = find<HTMLButtonElement>('#reveal');
-    reveal.hidden = false;
-    reveal.addEventListener('click', () => void saveAndRender(revealSpelling(practice)));
-    return;
+  stage.textContent = 'Read aloud';
+  const word = findWord(practice, spelling);
+  if (word?.promptSentence) {
+    detail.textContent = word.promptSentence;
+    detail.hidden = false;
   }
-
-  stage.textContent = 'Check the spelling';
-  heading.classList.add('revealed');
-  find<HTMLElement>('#marks').hidden = false;
+  find<HTMLElement>('#practice-actions').hidden = false;
+  find('#reveal').addEventListener('click', () => void saveAndRender(setPromptStep(practice, 'reveal')));
   find('#correct').addEventListener('click', () => void saveAndRender(markAttempt(practice, 'correct', new Date())));
   find('#incorrect').addEventListener('click', () => void saveAndRender(markAttempt(practice, 'incorrect', new Date())));
+}
+
+function renderReveal(practice: Practice, spelling: string) {
+  const button = find<HTMLButtonElement>('#return-to-prompt');
+  button.textContent = spelling;
+  const returnToPrompt = () => void saveAndRender(setPromptStep(practice, 'prompt'), 'session', '#reveal');
+  button.addEventListener('click', returnToPrompt);
+  button.addEventListener('keydown', event => {
+    if (event.key === 'Escape') returnToPrompt();
+  });
+  button.focus({ preventScroll: true });
 }
 
 function render(focus?: string) {
   const { practice } = saved;
   const session = view === 'session' ? practice.session : null;
-  const template = find<HTMLTemplateElement>(session ? '#session-view' : '#word-list-view', document);
+  const reveal = session?.step.name === 'reveal' ? session.step : null;
+  const templateId = reveal ? '#reveal-view' : session ? '#session-view' : '#word-list-view';
+  const template = find<HTMLTemplateElement>(templateId, document);
   const error = document.createElement('p');
   error.id = 'save-error';
   error.className = 'error';
   error.setAttribute('role', 'alert');
+  header.hidden = Boolean(reveal);
+  app.classList.toggle('reveal-screen', Boolean(reveal));
   app.replaceChildren(template.content.cloneNode(true), error);
+
+  if (reveal) {
+    renderReveal(practice, reveal.spelling);
+    return;
+  }
   if (session) renderSession(practice, session);
   else renderWordList(practice);
+  syncFullscreen();
   if (focus) find<HTMLElement>(focus).focus();
 }
 
@@ -186,4 +226,5 @@ async function start() {
   }
 }
 
+document.addEventListener('fullscreenchange', syncFullscreen);
 void start();

@@ -6,7 +6,7 @@ Parents use Spelling Flashcards to practise spelling with children and track the
 
 **Word**
 
-A written spelling the parent adds for the child to practise, with capitalisation and accents distinguishing spellings. Past **Attempts** stay associated with the spelling the child was shown.
+A written spelling the parent adds for the child to practise, with capitalisation and accents distinguishing spellings. Past **Attempts** stay associated with the spelling the child was asked to spell.
 
 **Prompt sentence**
 

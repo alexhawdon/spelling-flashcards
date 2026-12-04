@@ -84,16 +84,16 @@ export function resumeSession(practice: Practice, now: Date): Practice {
   return { ...practice, session: { ...session, step } };
 }
 
-export function revealSpelling(practice: Practice): Practice {
+export function setPromptStep(practice: Practice, name: 'prompt' | 'reveal'): Practice {
   const { session } = practice;
-  if (session?.step.name !== 'prompt') return practice;
+  if (!session || session.step.name === 'caught up' || session.step.name === name) return practice;
 
-  return { ...practice, session: { ...session, step: { ...session.step, name: 'reveal' } } };
+  return { ...practice, session: { ...session, step: { ...session.step, name } } };
 }
 
 export function markAttempt(practice: Practice, outcome: 'correct' | 'incorrect', now: Date): Practice {
   const { session } = practice;
-  if (session?.step.name !== 'reveal') return practice;
+  if (session?.step.name !== 'prompt') return practice;
 
   const { spelling } = session.step;
   const word = findWord(practice, spelling);
@@ -127,7 +127,7 @@ export function undoAttempt(practice: Practice): Practice {
     session: {
       ...session,
       attempts: session.attempts.slice(0, -1),
-      step: { name: 'reveal', spelling },
+      step: { name: 'prompt', spelling },
       undo: null,
     },
   };

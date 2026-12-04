@@ -2,8 +2,10 @@
 <html lang="en-GB">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#eef2fb" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <title>Spelling Flashcards</title>
   </head>
   <body>
@@ -45,17 +47,23 @@
         <h1 id="practice-word" class="spelling" tabindex="-1"></h1>
         <p id="practice-detail" class="practice-detail" hidden></p>
 
-        <button id="reveal" class="primary" type="button" hidden>Show spelling</button>
-        <div id="marks" class="marks" hidden>
-          <button id="incorrect" class="secondary" type="button">Incorrect</button>
+        <div id="practice-actions" class="practice-actions" hidden>
+          <button id="reveal" class="secondary" type="button">Show</button>
           <button id="correct" class="primary" type="button">Correct</button>
+          <button id="incorrect" class="secondary" type="button">Incorrect</button>
         </div>
         <p id="next-review" class="muted" hidden>Next review <time></time></p>
       </section>
       <div class="session-actions">
         <button id="finish" class="secondary" type="button">Finish session</button>
         <button id="undo" class="secondary" type="button" hidden>Undo</button>
+        <button id="fullscreen" class="secondary" type="button" hidden>Full screen</button>
       </div>
+    </template>
+
+    <template id="reveal-view">
+      <button id="return-to-prompt" class="spelling revealed-word" type="button" aria-describedby="return-instruction"></button>
+      <span id="return-instruction" hidden>Return to Read aloud</span>
     </template>
 
     <script type="module" src="/src/main.ts"></script>
