@@ -2,16 +2,29 @@ import {
   activeWords, addWord, editWord, findWord, finishSession, isRecentWord, markAttempt, nextScheduledReview,
   removeWord, resumeSession, setPromptStep, startSession, undoAttempt, type Practice,
 } from './practice';
+import { weeklyReviewAccuracy } from './progress';
 import { openPracticeDatabase, PracticeChangedError, readPractice, savePractice } from './storage';
 import './style.css';
 
 const app = find<HTMLElement>('#app', document);
 const header = find<HTMLElement>('.site-header', document);
+const navigation = find<HTMLElement>('#app-navigation', header);
+const historyDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium' });
 const reviewDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+
+type ParentView = 'word list' | 'progress';
+type View = ParentView | 'session';
+
+const viewButtons: Record<View, HTMLButtonElement> = {
+  'word list': find('#nav-words', navigation),
+  session: find('#nav-practice', navigation),
+  progress: find('#nav-progress', navigation),
+};
 
 let database: IDBDatabase;
 let saved: Awaited<ReturnType<typeof readPractice>>;
-let view: 'word list' | 'session' = 'word list';
+let view: View = 'word list';
+let sessionReturnView: ParentView = 'word list';
 let saving = false;
 
 function find<T extends Element>(selector: string, root: ParentNode = app): T {
@@ -26,7 +39,7 @@ function showError(message: string) {
 
 function syncFullscreen() {
   const isFullscreen = document.fullscreenElement === document.documentElement;
-  if (isFullscreen && view === 'word list') {
+  if (isFullscreen && view !== 'session') {
     void document.exitFullscreen().catch(() => showError('Could not exit full screen.'));
   }
 
@@ -62,9 +75,35 @@ async function saveAndRender(next: Practice, viewAfterSave = view, focus = 'h1')
   render(focus);
 }
 
-function resultText(attempts: { correct: boolean }[]) {
+function openSession() {
+  if (saving || view === 'session') return;
+  const { practice } = saved;
+  const now = new Date();
+  const next = practice.session ? resumeSession(practice, now) : startSession(practice, now);
+  if (!next.session) return;
+
+  sessionReturnView = view;
+  if (next === practice) {
+    view = 'session';
+    render('h1');
+  } else {
+    void saveAndRender(next, 'session');
+  }
+}
+
+function openParentView(destination: ParentView) {
+  if (saving || view === destination) return;
+  view = destination;
+  render('h1');
+}
+
+function resultText(correct: number, total: number) {
+  return `${correct} of ${total} correct`;
+}
+
+function attemptResultText(attempts: { correct: boolean }[]) {
   const correctCount = attempts.filter(attempt => attempt.correct).length;
-  return `${correctCount} of ${attempts.length} correct`;
+  return resultText(correctCount, attempts.length);
 }
 
 function renderWordList(practice: Practice) {
@@ -72,17 +111,7 @@ function renderWordList(practice: Practice) {
   const practiceButton = find<HTMLButtonElement>('#practice-button');
   practiceButton.textContent = practice.session ? 'Resume session' : 'Start session';
   practiceButton.disabled = !practice.session && !words.length;
-  practiceButton.addEventListener('click', () => {
-    if (saving) return;
-    const now = new Date();
-    const next = practice.session ? resumeSession(practice, now) : startSession(practice, now);
-    if (next === practice) {
-      view = 'session';
-      render('h1');
-    } else {
-      void saveAndRender(next, 'session');
-    }
-  });
+  practiceButton.addEventListener('click', openSession);
 
   const spelling = find<HTMLInputElement>('#spelling');
   const spellingError = find('#spelling-error');
@@ -132,7 +161,7 @@ function renderWordList(practice: Practice) {
   const lastSession = practice.completedSessions.at(-1);
   if (lastSession) {
     find<HTMLElement>('#last-session').hidden = false;
-    find('#last-result').textContent = resultText(lastSession.attempts);
+    find('#last-result').textContent = attemptResultText(lastSession.attempts);
   }
 
   if (words.length) {
@@ -182,8 +211,62 @@ function renderWordList(practice: Practice) {
   }
 }
 
+function createHistoryDate(value: Date, prefix = '') {
+  const date = document.createElement('time');
+  date.dateTime = value.toISOString();
+  date.textContent = prefix + historyDate.format(value);
+  return date;
+}
+
+function renderWeeklyReviews(practice: Practice) {
+  const weeks = weeklyReviewAccuracy(practice, new Date());
+  if (!weeks.length) return;
+
+  find<HTMLElement>('#weekly-reviews').hidden = false;
+  const list = find<HTMLOListElement>('#review-weeks');
+  for (const { start, correct, total, isCurrentWeek } of weeks) {
+    const row = document.createElement('li');
+    const details = document.createElement('div');
+    details.append(createHistoryDate(start, 'Week of '));
+    if (isCurrentWeek) {
+      const ongoing = document.createElement('span');
+      ongoing.className = 'week-ongoing';
+      ongoing.textContent = 'so far';
+      details.append(' ', ongoing);
+    }
+    const counts = document.createElement('p');
+    counts.className = 'muted';
+    counts.textContent = resultText(correct, total);
+    details.append(counts);
+
+    const accuracy = document.createElement('strong');
+    accuracy.className = 'review-accuracy';
+    accuracy.textContent = `${Math.round(100 * correct / total)}%`;
+    row.append(details, accuracy);
+    list.append(row);
+  }
+}
+
+function renderProgress(practice: Practice) {
+  renderWeeklyReviews(practice);
+  const sessions = [...practice.completedSessions].reverse()
+    .sort((first, second) => second.startedAt.getTime() - first.startedAt.getTime());
+  if (!sessions.length) return;
+
+  const history = find<HTMLOListElement>('#session-history');
+  history.hidden = false;
+  find<HTMLElement>('#no-completed-sessions').hidden = true;
+  for (const { startedAt, attempts } of sessions) {
+    const row = document.createElement('li');
+    const result = document.createElement('strong');
+    result.textContent = attemptResultText(attempts);
+    row.append(createHistoryDate(startedAt), result);
+    history.append(row);
+  }
+}
+
 function renderSession(practice: Practice, session: NonNullable<Practice['session']>) {
-  find('#finish').addEventListener('click', () => void saveAndRender(finishSession(practice), 'word list'));
+  find('#finish').addEventListener('click', () => void saveAndRender(finishSession(practice), sessionReturnView));
 
   const fullscreen = find<HTMLButtonElement>('#fullscreen');
   if (document.fullscreenEnabled && typeof document.documentElement.requestFullscreen === 'function') {
@@ -204,7 +287,7 @@ function renderSession(practice: Practice, session: NonNullable<Practice['sessio
     stage.textContent = 'Practice';
     heading.textContent = 'All caught up';
     if (session.attempts.length) {
-      detail.textContent = resultText(session.attempts);
+      detail.textContent = attemptResultText(session.attempts);
       detail.hidden = false;
     }
     const due = nextScheduledReview(practice, new Date());
@@ -246,13 +329,20 @@ function render(focus?: string) {
   const { practice } = saved;
   const session = view === 'session' ? practice.session : null;
   const reveal = session?.step.name === 'reveal' ? session.step : null;
-  const templateId = reveal ? '#reveal-view' : session ? '#session-view' : '#word-list-view';
+  const templateId = reveal ? '#reveal-view' : session ? '#session-view'
+    : view === 'progress' ? '#progress-view' : '#word-list-view';
   const template = find<HTMLTemplateElement>(templateId, document);
   const error = document.createElement('p');
   error.id = 'save-error';
   error.className = 'error';
   error.setAttribute('role', 'alert');
   header.hidden = Boolean(reveal);
+  navigation.hidden = false;
+  viewButtons.session.disabled = !practice.session && !activeWords(practice).length;
+  for (const [destination, button] of Object.entries(viewButtons)) {
+    if (view === destination) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
   app.classList.toggle('reveal-screen', Boolean(reveal));
   app.replaceChildren(template.content.cloneNode(true), error);
 
@@ -261,6 +351,7 @@ function render(focus?: string) {
     return;
   }
   if (session) renderSession(practice, session);
+  else if (view === 'progress') renderProgress(practice);
   else renderWordList(practice);
   syncFullscreen();
   if (focus) find<HTMLElement>(focus).focus();
@@ -280,4 +371,7 @@ async function start() {
 }
 
 document.addEventListener('fullscreenchange', syncFullscreen);
+viewButtons['word list'].addEventListener('click', () => openParentView('word list'));
+viewButtons.session.addEventListener('click', openSession);
+viewButtons.progress.addEventListener('click', () => openParentView('progress'));
 void start();

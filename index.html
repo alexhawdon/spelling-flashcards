@@ -10,8 +10,15 @@
   </head>
   <body>
     <header class="site-header">
-      <span class="flashcard-icon" aria-hidden="true"></span>
-      Spelling Flashcards
+      <div class="site-title">
+        <span class="flashcard-icon" aria-hidden="true"></span>
+        Spelling Flashcards
+      </div>
+      <nav id="app-navigation" class="view-navigation" aria-label="Main" hidden>
+        <button id="nav-words" class="secondary" type="button">Word list</button>
+        <button id="nav-practice" class="secondary" type="button">Practice</button>
+        <button id="nav-progress" class="secondary" type="button">Progress</button>
+      </nav>
     </header>
     <main id="app"></main>
 
@@ -44,6 +51,21 @@
 
       <p id="empty-list" class="muted">Add a word to start practising.</p>
       <ul id="word-list" class="word-list" aria-label="Spellings" hidden></ul>
+    </template>
+
+    <template id="progress-view">
+      <div class="page-heading">
+        <h1 tabindex="-1">Progress</h1>
+      </div>
+      <section id="weekly-reviews" class="panel progress-panel" aria-labelledby="weekly-reviews-heading" hidden>
+        <h2 id="weekly-reviews-heading">Weekly review accuracy</h2>
+        <ol id="review-weeks" class="progress-list" role="list"></ol>
+      </section>
+      <section class="panel progress-panel" aria-labelledby="session-history-heading">
+        <h2 id="session-history-heading">Session history</h2>
+        <p id="no-completed-sessions" class="muted">No completed sessions yet.</p>
+        <ol id="session-history" class="progress-list" role="list" hidden></ol>
+      </section>
     </template>
 
     <template id="session-view">
