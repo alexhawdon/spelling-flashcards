@@ -23,6 +23,13 @@ const run = {
   head_branch: 'feature/hosting',
   head_sha: head,
   actor: { login: 'owner' },
+  pull_requests: [
+    {
+      number: 30,
+      head: { repo: repository, ref: 'feature/hosting', sha: head },
+      base: { repo: repository, ref: 'main', sha: previous },
+    },
+  ],
 };
 const pr = {
   number: 30,
@@ -34,7 +41,11 @@ const pr = {
 };
 const artifact = { id: 40, name: `vite-dist-${merge}`, expired: false };
 
-async function gate(t, command, { pull = pr, workflow = run, site = artifact } = {}) {
+async function gate(
+  t,
+  command,
+  { pull = pr, workflow = run, site = artifact, testedBase = previous } = {}
+) {
   const dir = mkdtempSync(join(tmpdir(), 'spelling-preview-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const eventPath = join(dir, 'event.json');
@@ -46,7 +57,7 @@ async function gate(t, command, { pull = pr, workflow = run, site = artifact } =
     'pulls/30': pull,
     'actions/runs/20': workflow,
     'actions/runs/20/artifacts': [{ artifacts: [site] }],
-    [`git/commits/${merge}`]: { parents: [{ sha: previous }, { sha: head }] },
+    [`git/commits/${merge}`]: { parents: [{ sha: testedBase }, { sha: head }] },
   };
   for (const [endpoint, response] of Object.entries(responses)) {
     writeFileSync(join(dir, endpoint.replaceAll('/', '_')), JSON.stringify(response));
@@ -89,6 +100,19 @@ test('resolves the exact artifact and merge revision from a successful same-repo
 test('recognises the checked merge after GitHub refreshes the synthetic merge ref', async (t) => {
   const pull = { ...pr, merge_commit_sha: previous };
   assert.deepEqual(await gate(t, ['verify', '30', merge], { pull }), { publish: 'true' });
+});
+
+test('rejects a merge of the current head into a different base revision', async (t) => {
+  assert.deepEqual(await gate(t, ['verify', '30', merge], { testedBase: 'd'.repeat(40) }), {});
+});
+
+test('accepts the current GitHub merge when the run has no PR association', async (t) => {
+  const workflow = { ...run, pull_requests: [] };
+  assert.deepEqual(await gate(t, ['resolve'], { workflow }), {
+    number: '30',
+    revision: merge,
+    artifact_id: '40',
+  });
 });
 
 test('a newer PR head prevents an already queued build from publishing', async (t) => {

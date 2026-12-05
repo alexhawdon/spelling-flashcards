@@ -40,14 +40,19 @@ function eligible(pr, run) {
   );
 }
 
-async function matchesRevision(pr, run, built) {
-  // The workflow run normally identifies the PR head. The artifact identifies the checkout,
-  // which can be GitHub's synthetic merge of that head into the base.
-  if (run.head_sha !== pr.head.sha && run.head_sha !== built) return false;
-  if (built === pr.head.sha || built === pr.merge_commit_sha) return true;
+async function matchesRevision(pr, run, checkedPull, built) {
+  if (run.head_sha !== pr.head.sha) return false;
+
+  // PR CI checks out the synthetic merge ref. GitHub sometimes
+  // returns no PR association, so in that case require the current merge SHA.
+  if (!checkedPull) return built === pr.merge_commit_sha;
 
   const commit = await api(`git/commits/${built}`);
-  return commit.parents.length === 2 && commit.parents[1].sha === pr.head.sha;
+  return (
+    commit.parents.length === 2 &&
+    commit.parents[0].sha === checkedPull.base.sha &&
+    commit.parents[1].sha === checkedPull.head.sha
+  );
 }
 
 async function candidate() {
@@ -65,26 +70,40 @@ async function candidate() {
   )
     return;
 
+  const associatedPulls = run.pull_requests ?? [];
+  const checkedPull = associatedPulls.find(
+    (pr) =>
+      pr.base.repo?.id === repository.id &&
+      pr.base.ref === 'main' &&
+      pr.head.repo?.id === repository.id &&
+      pr.head.ref === run.head_branch &&
+      pr.head.sha === run.head_sha
+  );
+  if (associatedPulls.length && !checkedPull) return;
+
   if (command === 'verify') {
-    if (!/^\d+$/.test(number) || !shaPattern.test(revision)) {
+    if (!/^[1-9]\d*$/.test(number) || !shaPattern.test(revision)) {
       throw new Error('Invalid preview candidate');
     }
+    if (checkedPull && String(checkedPull.number) !== number) return;
     const pr = await api(`pulls/${number}`);
-    if (!eligible(pr, run) || !(await matchesRevision(pr, run, revision))) return;
+    if (!eligible(pr, run) || !(await matchesRevision(pr, run, checkedPull, revision))) return;
     output({ publish: 'true' });
     return;
   }
 
-  const pulls = await api(
-    'pulls',
-    '-f',
-    'state=open',
-    '-f',
-    'base=main',
-    '-f',
-    `head=${repository.owner.login}:${run.head_branch}`
-  );
-  const pr = pulls.find((pull) => eligible(pull, run));
+  const pulls = checkedPull
+    ? [await api(`pulls/${checkedPull.number}`)]
+    : await api(
+        'pulls',
+        '-f',
+        'state=open',
+        '-f',
+        'base=main',
+        '-f',
+        `head=${repository.owner.login}:${run.head_branch}`
+      );
+  const pr = pulls.find((pull) => eligible(pull, run) && pull.head.sha === run.head_sha);
   if (!pr) return;
 
   const pages = await api(`actions/runs/${run.id}/artifacts`, '--paginate', '--slurp');
@@ -97,7 +116,7 @@ async function candidate() {
 
   const [artifact] = artifacts;
   const built = artifact.name.match(artifactPattern)[1];
-  if (!(await matchesRevision(pr, run, built))) return;
+  if (!(await matchesRevision(pr, run, checkedPull, built))) return;
   if (!Number.isSafeInteger(pr.number) || !Number.isSafeInteger(artifact.id)) {
     throw new Error('Invalid GitHub PR or artifact identifier');
   }

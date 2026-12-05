@@ -5,7 +5,6 @@ on:
     workflows: [CI]
     types: [completed]
   pull_request_target:
-    branches: [main]
     types: [closed]
   workflow_dispatch:
     inputs:
@@ -99,9 +98,10 @@ jobs:
         run: |
           : "${CLOUDFLARE_ACCOUNT_ID:?Set the Cloudflare account ID}"
           : "${CLOUDFLARE_API_TOKEN:?Complete the preview bootstrap first}"
+          worker=$(node --input-type=module -e 'import { previewWorkerName } from "./cloudflare.config.ts"; console.log(previewWorkerName)')
           name="pr-$PR_NUMBER"
           preview=$(npm exec --no -- cf previews deploy "$RUNNER_TEMP/preview-site" --preview-name "$name" --quiet)
-          url=$(jq -er --arg prefix "$name-spelling-flashcards-preview." '
+          url=$(jq -er --arg prefix "$name-$worker." '
             select(.preview_name == $preview_name) |
             .preview_urls[] | select(type == "string") |
             sub("^https://"; "") |
@@ -177,7 +177,7 @@ jobs:
         run: |
           : "${CLOUDFLARE_ACCOUNT_ID:?Set the Cloudflare account ID}"
           : "${CLOUDFLARE_API_TOKEN:?Complete the preview bootstrap first}"
-          worker=spelling-flashcards-preview
+          worker=$(node --input-type=module -e 'import { previewWorkerName } from "./cloudflare.config.ts"; console.log(previewWorkerName)')
           name="pr-$PR_NUMBER"
           response=$(mktemp)
           status=$(curl --silent --show-error --retry 3 --max-time 30 --output "$response" --write-out '%{http_code}' \
