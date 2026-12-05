@@ -18,8 +18,11 @@ type SessionStep =
   | { name: 'prompt' | 'reveal'; spelling: string }
   | { name: 'caught up' };
 
+export type SessionStartView = 'word list' | 'progress';
+
 interface Session {
   startedAt: Date;
+  startedFrom?: SessionStartView;
   step: SessionStep;
   attempts: Attempt[];
   undo: { previousCard: Card | null } | null;
@@ -125,12 +128,12 @@ function nextStep(words: Word[], attempts: Attempt[], now: Date): SessionStep {
   return word ? { name: 'prompt', spelling: word.spelling } : { name: 'caught up' };
 }
 
-export function startSession(practice: Practice, now: Date): Practice {
+export function startSession(practice: Practice, now: Date, startedFrom: SessionStartView = 'word list'): Practice {
   if (practice.session || !activeWords(practice).length) return practice;
 
   return {
     ...practice,
-    session: { startedAt: now, step: nextStep(practice.words, [], now), attempts: [], undo: null },
+    session: { startedAt: now, startedFrom, step: nextStep(practice.words, [], now), attempts: [], undo: null },
   };
 }
 

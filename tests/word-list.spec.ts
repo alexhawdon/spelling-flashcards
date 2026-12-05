@@ -1,14 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { addWord } from './word-list-actions';
 
 const practiceTime = '2026-11-25T12:00:00';
-
-async function addWord(page: Page, spelling: string, sentence = '') {
-  await page.getByRole('textbox', { name: 'Spelling', exact: true }).fill(spelling);
-  await page.getByRole('textbox', { name: /Prompt sentence/ }).fill(sentence);
-  await page.getByRole('button', { name: 'Add word' }).click();
-  await expect(page.getByRole('list', { name: 'Spellings' })
-    .getByText(spelling.trim(), { exact: true })).toBeVisible();
-}
 
 test('shows the newest words first and labels words added in the last seven days', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-11-18T12:00:00Z'));

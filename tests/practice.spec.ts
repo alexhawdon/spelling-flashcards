@@ -1,13 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { addWord } from './word-list-actions';
 
 const practiceTime = '2026-11-25T12:00:00';
-
-async function addWord(page: Page, spelling: string) {
-  await page.getByRole('textbox', { name: 'Spelling', exact: true }).fill(spelling);
-  await page.getByRole('button', { name: 'Add word' }).click();
-  await expect(page.getByRole('list', { name: 'Spellings' })
-    .getByText(spelling.trim(), { exact: true })).toBeVisible();
-}
 
 async function markWord(page: Page, mark: 'Correct' | 'Incorrect') {
   await page.getByRole('button', { name: mark, exact: true }).click();
@@ -95,8 +89,7 @@ test('resumes an unfinished session and undoes a marked attempt and its next rev
 
 test('resumes the word-only reveal and returns to the prompt when tapped in landscape', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('textbox', { name: /Prompt sentence/ }).fill('Put it over there.');
-  await addWord(page, 'there');
+  await addWord(page, 'there', 'Put it over there.');
   await page.getByRole('button', { name: 'Start session' }).click();
   await expect(page.getByRole('heading', { name: 'there' })).toBeVisible();
 

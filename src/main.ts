@@ -1,6 +1,6 @@
 import {
   activeWords, addWord, editWord, findWord, finishSession, isRecentWord, markAttempt, nextScheduledReview,
-  removeWord, resumeSession, setPromptStep, startSession, undoAttempt, type Practice,
+  removeWord, resumeSession, setPromptStep, startSession, undoAttempt, type Practice, type SessionStartView,
 } from './practice';
 import { weeklyReviewAccuracy } from './progress';
 import { openPracticeDatabase, PracticeChangedError, readPractice, savePractice } from './storage';
@@ -12,8 +12,7 @@ const navigation = find<HTMLElement>('#app-navigation', header);
 const historyDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium' });
 const reviewDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
 
-type ParentView = 'word list' | 'progress';
-type View = ParentView | 'session';
+type View = SessionStartView | 'session';
 
 const viewButtons: Record<View, HTMLButtonElement> = {
   'word list': find('#nav-words', navigation),
@@ -24,7 +23,6 @@ const viewButtons: Record<View, HTMLButtonElement> = {
 let database: IDBDatabase;
 let saved: Awaited<ReturnType<typeof readPractice>>;
 let view: View = 'word list';
-let sessionReturnView: ParentView = 'word list';
 let saving = false;
 
 function find<T extends Element>(selector: string, root: ParentNode = app): T {
@@ -79,10 +77,9 @@ function openSession() {
   if (saving || view === 'session') return;
   const { practice } = saved;
   const now = new Date();
-  const next = practice.session ? resumeSession(practice, now) : startSession(practice, now);
+  const next = practice.session ? resumeSession(practice, now) : startSession(practice, now, view);
   if (!next.session) return;
 
-  sessionReturnView = view;
   if (next === practice) {
     view = 'session';
     render('h1');
@@ -91,7 +88,7 @@ function openSession() {
   }
 }
 
-function openParentView(destination: ParentView) {
+function openParentView(destination: SessionStartView) {
   if (saving || view === destination) return;
   view = destination;
   render('h1');
@@ -106,11 +103,11 @@ function attemptResultText(attempts: { correct: boolean }[]) {
   return resultText(correctCount, attempts.length);
 }
 
-function renderWordList(practice: Practice) {
+function renderWordList(practice: Practice, canPractice: boolean) {
   const words = activeWords(practice).reverse();
   const practiceButton = find<HTMLButtonElement>('#practice-button');
   practiceButton.textContent = practice.session ? 'Resume session' : 'Start session';
-  practiceButton.disabled = !practice.session && !words.length;
+  practiceButton.disabled = !canPractice;
   practiceButton.addEventListener('click', openSession);
 
   const spelling = find<HTMLInputElement>('#spelling');
@@ -220,7 +217,7 @@ function createHistoryDate(value: Date, prefix = '') {
 
 function renderWeeklyReviews(practice: Practice) {
   const weeks = weeklyReviewAccuracy(practice, new Date());
-  if (!weeks.length) return;
+  if (weeks.length < 2) return;
 
   find<HTMLElement>('#weekly-reviews').hidden = false;
   const list = find<HTMLOListElement>('#review-weeks');
@@ -266,7 +263,11 @@ function renderProgress(practice: Practice) {
 }
 
 function renderSession(practice: Practice, session: NonNullable<Practice['session']>) {
-  find('#finish').addEventListener('click', () => void saveAndRender(finishSession(practice), sessionReturnView));
+  find('#finish').addEventListener('click', () => {
+    const destination = session.startedFrom ?? 'word list';
+    const focus = destination === 'progress' && session.attempts.length ? '#session-history-heading' : 'h1';
+    void saveAndRender(finishSession(practice), destination, focus);
+  });
 
   const fullscreen = find<HTMLButtonElement>('#fullscreen');
   if (document.fullscreenEnabled && typeof document.documentElement.requestFullscreen === 'function') {
@@ -325,34 +326,44 @@ function renderReveal(practice: Practice, spelling: string) {
   button.focus({ preventScroll: true });
 }
 
-function render(focus?: string) {
-  const { practice } = saved;
-  const session = view === 'session' ? practice.session : null;
-  const reveal = session?.step.name === 'reveal' ? session.step : null;
-  const templateId = reveal ? '#reveal-view' : session ? '#session-view'
-    : view === 'progress' ? '#progress-view' : '#word-list-view';
+function mountView(templateId: string) {
   const template = find<HTMLTemplateElement>(templateId, document);
   const error = document.createElement('p');
   error.id = 'save-error';
   error.className = 'error';
   error.setAttribute('role', 'alert');
+  app.replaceChildren(template.content.cloneNode(true), error);
+}
+
+function render(focus?: string) {
+  const { practice } = saved;
+  const session = view === 'session' ? practice.session : null;
+  const reveal = session?.step.name === 'reveal' ? session.step : null;
+  const canPractice = Boolean(practice.session) || activeWords(practice).length > 0;
   header.hidden = Boolean(reveal);
   navigation.hidden = false;
-  viewButtons.session.disabled = !practice.session && !activeWords(practice).length;
+  viewButtons.session.disabled = !canPractice;
   for (const [destination, button] of Object.entries(viewButtons)) {
     if (view === destination) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   }
   app.classList.toggle('reveal-screen', Boolean(reveal));
-  app.replaceChildren(template.content.cloneNode(true), error);
 
   if (reveal) {
+    mountView('#reveal-view');
     renderReveal(practice, reveal.spelling);
     return;
   }
-  if (session) renderSession(practice, session);
-  else if (view === 'progress') renderProgress(practice);
-  else renderWordList(practice);
+  if (session) {
+    mountView('#session-view');
+    renderSession(practice, session);
+  } else if (view === 'progress') {
+    mountView('#progress-view');
+    renderProgress(practice);
+  } else {
+    mountView('#word-list-view');
+    renderWordList(practice, canPractice);
+  }
   syncFullscreen();
   if (focus) find<HTMLElement>(focus).focus();
 }

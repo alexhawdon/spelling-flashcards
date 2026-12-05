@@ -33,8 +33,6 @@ export function weeklyReviewAccuracy(practice: Practice, now: Date) {
     weeks.set(key, week);
   }
 
-  if (weeks.size < 2) return [];
-
   const currentWeek = startOfWeek(now).getTime();
   return [...weeks.values()]
     .sort((first, second) => second.start.getTime() - first.start.getTime())
