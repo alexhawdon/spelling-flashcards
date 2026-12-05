@@ -14,9 +14,7 @@ interface Attempt {
   markedAt: Date;
 }
 
-type SessionStep =
-  | { name: 'prompt' | 'reveal'; spelling: string }
-  | { name: 'caught up' };
+type SessionStep = { name: 'prompt' | 'reveal'; spelling: string } | { name: 'caught up' };
 
 export type SessionStartView = 'word list' | 'progress';
 
@@ -44,7 +42,7 @@ const recentWordWindowMs = 7 * 24 * 60 * 60 * 1000;
 const wordsPerPracticeCycle = 3;
 
 export function findWord(practice: Practice, spelling: string): Word | undefined {
-  return practice.words.find(word => word.spelling === spelling);
+  return practice.words.find((word) => word.spelling === spelling);
 }
 
 function isActiveWord(word: Word | undefined): word is Word & { removed?: undefined } {
@@ -65,17 +63,33 @@ function validateSpelling(practice: Practice, input: string, originalSpelling?: 
   return { spelling, existing };
 }
 
-function activateWord(practice: Practice, spelling: string, promptSentence: string, now: Date, existing?: Word): Practice {
+function activateWord(
+  practice: Practice,
+  spelling: string,
+  promptSentence: string,
+  now: Date,
+  existing?: Word
+): Practice {
   return {
     ...practice,
     words: [
-      ...practice.words.filter(word => word.spelling !== spelling),
-      { spelling, promptSentence: promptSentence.trim(), card: existing?.card ?? null, addedAt: now },
+      ...practice.words.filter((word) => word.spelling !== spelling),
+      {
+        spelling,
+        promptSentence: promptSentence.trim(),
+        card: existing?.card ?? null,
+        addedAt: now,
+      },
     ],
   };
 }
 
-export function addWord(practice: Practice, input: string, promptSentence: string, now: Date): Practice {
+export function addWord(
+  practice: Practice,
+  input: string,
+  promptSentence: string,
+  now: Date
+): Practice {
   const { spelling, existing } = validateSpelling(practice, input);
   return activateWord(practice, spelling, promptSentence, now, existing);
 }
@@ -83,26 +97,42 @@ export function addWord(practice: Practice, input: string, promptSentence: strin
 export function removeWord(practice: Practice, spelling: string): Practice {
   return {
     ...practice,
-    words: practice.words.map(word => word.spelling === spelling ? { ...word, removed: true } : word),
+    words: practice.words.map((word) =>
+      word.spelling === spelling ? { ...word, removed: true } : word
+    ),
   };
 }
 
 export function editWord(
-  practice: Practice, originalSpelling: string, input: string, promptSentence: string, now: Date,
+  practice: Practice,
+  originalSpelling: string,
+  input: string,
+  promptSentence: string,
+  now: Date
 ): Practice {
   const original = findWord(practice, originalSpelling);
   if (!isActiveWord(original)) return practice;
   const { spelling, existing } = validateSpelling(practice, input, originalSpelling);
   if (spelling !== originalSpelling && (original.card || existing)) {
-    return activateWord(removeWord(practice, originalSpelling), spelling, promptSentence, now, existing);
+    return activateWord(
+      removeWord(practice, originalSpelling),
+      spelling,
+      promptSentence,
+      now,
+      existing
+    );
   }
 
-  const words = practice.words.map(word => word === original
-    ? { ...word, spelling, promptSentence: promptSentence.trim() }
-    : word);
+  const words = practice.words.map((word) =>
+    word === original ? { ...word, spelling, promptSentence: promptSentence.trim() } : word
+  );
   const { session } = practice;
-  if (session && session.step.name !== 'caught up'
-    && session.step.spelling === originalSpelling && spelling !== originalSpelling) {
+  if (
+    session &&
+    session.step.name !== 'caught up' &&
+    session.step.spelling === originalSpelling &&
+    spelling !== originalSpelling
+  ) {
     return { ...practice, words, session: { ...session, step: { ...session.step, spelling } } };
   }
   return { ...practice, words };
@@ -115,15 +145,18 @@ export function isRecentWord(word: Word, now: Date): boolean {
 }
 
 function nextStep(words: Word[], attempts: Attempt[], now: Date): SessionStep {
-  const marked = new Set(attempts.map(attempt => attempt.spelling));
+  const marked = new Set(attempts.map((attempt) => attempt.spelling));
   const eligible = words
-    .filter(word => isActiveWord(word) && !marked.has(word.spelling) && (!word.card || word.card.due <= now))
+    .filter(
+      (word) =>
+        isActiveWord(word) && !marked.has(word.spelling) && (!word.card || word.card.due <= now)
+    )
     .sort((first, second) => {
       const dueTime = (word: Word) => word.card?.due.getTime() ?? Number.MAX_VALUE;
       return dueTime(first) - dueTime(second);
     });
   const preferRecent = attempts.length % wordsPerPracticeCycle === 0;
-  const word = eligible.find(word => isRecentWord(word, now) === preferRecent) ?? eligible[0];
+  const word = eligible.find((word) => isRecentWord(word, now) === preferRecent) ?? eligible[0];
 
   return word ? { name: 'prompt', spelling: word.spelling } : { name: 'caught up' };
 }
@@ -134,12 +167,22 @@ export function advanceSession(practice: Practice, now: Date): Practice {
   return { ...practice, session: { ...session, step: nextStep(words, session.attempts, now) } };
 }
 
-export function startSession(practice: Practice, now: Date, startedFrom: SessionStartView = 'word list'): Practice {
+export function startSession(
+  practice: Practice,
+  now: Date,
+  startedFrom: SessionStartView = 'word list'
+): Practice {
   if (practice.session || !activeWords(practice).length) return practice;
 
   return {
     ...practice,
-    session: { startedAt: now, startedFrom, step: nextStep(practice.words, [], now), attempts: [], undo: null },
+    session: {
+      startedAt: now,
+      startedFrom,
+      step: nextStep(practice.words, [], now),
+      attempts: [],
+      undo: null,
+    },
   };
 }
 
@@ -164,25 +207,33 @@ export function setPromptStep(practice: Practice, name: 'prompt' | 'reveal'): Pr
   return { ...practice, session: { ...session, step: { ...session.step, name } } };
 }
 
-export function markAttempt(practice: Practice, outcome: 'correct' | 'incorrect', now: Date): Practice {
+export function markAttempt(
+  practice: Practice,
+  outcome: 'correct' | 'incorrect',
+  now: Date
+): Practice {
   const { session } = practice;
   if (session?.step.name !== 'prompt') return practice;
 
   const { spelling } = session.step;
   const word = findWord(practice, spelling);
-  if (!isActiveWord(word) || session.attempts.some(attempt => attempt.spelling === spelling)) return practice;
+  if (!isActiveWord(word) || session.attempts.some((attempt) => attempt.spelling === spelling))
+    return practice;
 
   const correct = outcome === 'correct';
   const rating = correct ? Rating.Good : Rating.Again;
   const { card } = scheduler.next(word.card ?? createEmptyCard(now), now, rating);
-  const words = practice.words.map(entry => entry === word ? { ...word, card } : entry);
+  const words = practice.words.map((entry) => (entry === word ? { ...word, card } : entry));
   const attempts = [...session.attempts, { spelling, correct, markedAt: now }];
 
-  return advanceSession({
-    ...practice,
-    words,
-    session: { ...session, attempts, undo: { previousCard: word.card } },
-  }, now);
+  return advanceSession(
+    {
+      ...practice,
+      words,
+      session: { ...session, attempts, undo: { previousCard: word.card } },
+    },
+    now
+  );
 }
 
 export function undoAttempt(practice: Practice, now: Date): Practice {
@@ -195,7 +246,9 @@ export function undoAttempt(practice: Practice, now: Date): Practice {
   const { previousCard } = session.undo;
   const { spelling } = attempt;
   const word = findWord(practice, spelling);
-  const words = practice.words.map(entry => entry === word ? { ...entry, card: previousCard } : entry);
+  const words = practice.words.map((entry) =>
+    entry === word ? { ...entry, card: previousCard } : entry
+  );
   const attempts = session.attempts.slice(0, -1);
   const step: SessionStep = isActiveWord(word)
     ? { name: 'prompt', spelling }

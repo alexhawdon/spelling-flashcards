@@ -53,7 +53,10 @@ test('shows completed sessions newest first and counts only marked attempts', as
   await finish.click();
   await expect(sessions.locator('time')).toHaveText(['26 Nov 2026', '25 Nov 2026']);
   await expect(history.getByRole('heading', { name: 'Session history' })).toBeFocused();
-  await expect(sessions.getByText(/\d of \d correct/)).toHaveText(['1 of 2 correct', '1 of 1 correct']);
+  await expect(sessions.getByText(/\d of \d correct/)).toHaveText([
+    '1 of 2 correct',
+    '1 of 1 correct',
+  ]);
 
   await practice.click();
   await expect(page.getByRole('heading', { name: 'through', exact: true })).toBeVisible();
@@ -78,7 +81,9 @@ test('finishing a resumed session without marks returns to its starting view', a
   await page.getByRole('button', { name: 'Finish session' }).click();
 
   await expect(page.getByRole('heading', { name: 'Progress', exact: true })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Session history' }).getByText('No completed sessions yet.')).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Session history' }).getByText('No completed sessions yet.')
+  ).toBeVisible();
 });
 
 async function markWord(page: Page, spelling: string, mark: 'Correct' | 'Incorrect') {
@@ -86,7 +91,9 @@ async function markWord(page: Page, spelling: string, mark: 'Correct' | 'Incorre
   await page.getByRole('button', { name: mark, exact: true }).click();
 }
 
-test('shows weekly review accuracy once review attempts span two local calendar weeks', async ({ page }) => {
+test('shows weekly review accuracy once review attempts span two local calendar weeks', async ({
+  page,
+}) => {
   await page.clock.setFixedTime(new Date('2026-06-19T12:00:00+01:00'));
   await page.goto('/');
   for (const spelling of ['because', 'friend', 'through', 'enough']) await addWord(page, spelling);
@@ -99,7 +106,8 @@ test('shows weekly review accuracy once review attempts span two local calendar 
   const weekly = page.getByRole('region', { name: 'Weekly review accuracy' });
 
   await practice.click();
-  for (const spelling of ['because', 'friend', 'through']) await markWord(page, spelling, 'Correct');
+  for (const spelling of ['because', 'friend', 'through'])
+    await markWord(page, spelling, 'Correct');
   await expect(page.getByRole('heading', { name: 'enough', exact: true })).toBeVisible();
   await finish.click();
   await expect(page.getByRole('heading', { name: 'Word list' })).toBeVisible();
@@ -124,7 +132,10 @@ test('shows weekly review accuracy once review attempts span two local calendar 
   await expect(weeks.locator('time')).toHaveText(['Week of 29 Jun 2026', 'Week of 22 Jun 2026']);
   await expect(weeks.nth(0).getByText('so far', { exact: true })).toBeVisible();
   await expect(weeks.nth(1).getByText('so far', { exact: true })).toBeHidden();
-  await expect(weeks.getByText(/\d of \d correct/)).toHaveText(['1 of 2 correct', '0 of 1 correct']);
+  await expect(weeks.getByText(/\d of \d correct/)).toHaveText([
+    '1 of 2 correct',
+    '0 of 1 correct',
+  ]);
   await expect(weeks.getByText(/^\d+%$/)).toHaveText(['50%', '0%']);
   await expect(history.getByRole('listitem')).toHaveCount(1);
 
@@ -132,12 +143,20 @@ test('shows weekly review accuracy once review attempts span two local calendar 
   await finish.click();
   await expect(page.getByRole('heading', { name: 'Word list' })).toBeVisible();
   await progress.click();
-  await expect(history.getByRole('listitem').locator('time')).toHaveText(['28 Jun 2026', '19 Jun 2026']);
+  await expect(history.getByRole('listitem').locator('time')).toHaveText([
+    '28 Jun 2026',
+    '19 Jun 2026',
+  ]);
   await expect(history.getByText('2 of 4 correct')).toBeVisible();
-  await expect(weeks.getByText(/\d of \d correct/)).toHaveText(['1 of 2 correct', '0 of 1 correct']);
+  await expect(weeks.getByText(/\d of \d correct/)).toHaveText([
+    '1 of 2 correct',
+    '0 of 1 correct',
+  ]);
 });
 
-test('preserves past results when spellings are corrected, removed and restored', async ({ page }) => {
+test('preserves past results when spellings are corrected, removed and restored', async ({
+  page,
+}) => {
   await page.clock.setFixedTime(new Date('2026-11-23T12:00:00Z'));
   await page.goto('/');
   await addWord(page, 'café');
@@ -149,9 +168,21 @@ test('preserves past results when spellings are corrected, removed and restored'
   const wordList = navigation.getByRole('button', { name: 'Word list' });
   const finish = page.getByRole('button', { name: 'Finish session' });
   for (const [date, marks] of [
-    ['2026-11-23T12:00:00Z', [['café', 'Correct'], ['Cafe', 'Correct']]],
+    [
+      '2026-11-23T12:00:00Z',
+      [
+        ['café', 'Correct'],
+        ['Cafe', 'Correct'],
+      ],
+    ],
     ['2026-11-24T12:00:00Z', [['café', 'Incorrect']]],
-    ['2026-11-30T12:00:00Z', [['Cafe', 'Incorrect'], ['café', 'Correct']]],
+    [
+      '2026-11-30T12:00:00Z',
+      [
+        ['Cafe', 'Incorrect'],
+        ['café', 'Correct'],
+      ],
+    ],
   ] as const) {
     await page.clock.setFixedTime(new Date(date));
     await practice.click();
@@ -201,5 +232,7 @@ test('preserves past results when spellings are corrected, removed and restored'
   await finish.click();
   await expect(sessionResults).toHaveText(['1 of 1 correct', '0 of 1 correct', ...pastSessions]);
   await expect(reviewResults).toHaveText(['1 of 1 correct', ...pastReviews]);
-  await expect(weekly.getByRole('listitem').nth(0).getByText('so far', { exact: true })).toBeVisible();
+  await expect(
+    weekly.getByRole('listitem').nth(0).getByText('so far', { exact: true })
+  ).toBeVisible();
 });
