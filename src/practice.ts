@@ -128,6 +128,12 @@ function nextStep(words: Word[], attempts: Attempt[], now: Date): SessionStep {
   return word ? { name: 'prompt', spelling: word.spelling } : { name: 'caught up' };
 }
 
+export function advanceSession(practice: Practice, now: Date): Practice {
+  const { session, words } = practice;
+  if (!session) return practice;
+  return { ...practice, session: { ...session, step: nextStep(words, session.attempts, now) } };
+}
+
 export function startSession(practice: Practice, now: Date, startedFrom: SessionStartView = 'word list'): Practice {
   if (practice.session || !activeWords(practice).length) return practice;
 
@@ -172,11 +178,11 @@ export function markAttempt(practice: Practice, outcome: 'correct' | 'incorrect'
   const words = practice.words.map(entry => entry === word ? { ...word, card } : entry);
   const attempts = [...session.attempts, { spelling, correct, markedAt: now }];
 
-  return {
+  return advanceSession({
     ...practice,
     words,
-    session: { ...session, attempts, step: nextStep(words, attempts, now), undo: { previousCard: word.card } },
-  };
+    session: { ...session, attempts, undo: { previousCard: word.card } },
+  }, now);
 }
 
 export function undoAttempt(practice: Practice, now: Date): Practice {

@@ -1,6 +1,7 @@
 import {
-  activeWords, addWord, editWord, findWord, finishSession, isRecentWord, markAttempt, nextScheduledReview,
-  removeWord, resumeSession, setPromptStep, startSession, undoAttempt, type Practice, type SessionStartView,
+  activeWords, addWord, advanceSession, editWord, findWord, finishSession, isRecentWord, markAttempt,
+  nextScheduledReview, removeWord, resumeSession, setPromptStep, startSession, undoAttempt,
+  type Practice, type SessionStartView,
 } from './practice';
 import { weeklyReviewAccuracy } from './progress';
 import { openPracticeDatabase, PracticeChangedError, readPractice, savePractice } from './storage';
@@ -17,7 +18,7 @@ type View = SessionStartView | 'session';
 interface SaveOptions {
   viewAfterSave?: View;
   focus?: string;
-  retryMessage?: string;
+  retryAction?: 'correct' | 'incorrect' | 'undo';
 }
 
 const viewButtons: Record<View, HTMLButtonElement> = {
@@ -50,7 +51,9 @@ function showRetry(existing: HTMLButtonElement | null, retry: () => void) {
     button.textContent = 'Retry';
     find('#save-error').after(button);
   }
-  button.onclick = retry;
+  button.onclick = () => {
+    if (button.isConnected) retry();
+  };
   button.disabled = false;
   button.focus();
 }
@@ -77,7 +80,7 @@ async function toggleFullscreen() {
 async function saveAndRender(next: Practice, options: SaveOptions = {}) {
   if (saving || next === saved.practice) return;
 
-  const { viewAfterSave = view, focus = 'h1', retryMessage } = options;
+  const { viewAfterSave = view, focus = 'h1', retryAction } = options;
   const revision = saved.revision;
   const retryButton = app.querySelector<HTMLButtonElement>('#retry-save');
   if (retryButton) retryButton.disabled = true;
@@ -86,14 +89,18 @@ async function saveAndRender(next: Practice, options: SaveOptions = {}) {
     saved = await savePractice(database, revision, next);
   } catch (error) {
     const changedInAnotherTab = error instanceof PracticeChangedError;
-    showError(changedInAnotherTab
-      ? 'Practice changed in another tab. Reload this page to continue.'
-      : retryMessage ?? 'Your changes could not be saved. Try again.');
-    if (retryMessage && !changedInAnotherTab) {
+    if (retryAction && !changedInAnotherTab) {
+      showError(retryAction === 'undo' ? 'Undo could not be saved.' : `The ${retryAction} mark could not be saved.`);
       showRetry(retryButton, () => {
-        if (saved.revision === revision) void saveAndRender(next, options);
+        if (saving || saved.revision !== revision) return;
+        const now = new Date();
+        const pending = retryAction === 'undo' ? resumeSession(next, now) : advanceSession(next, now);
+        void saveAndRender(pending, options);
       });
     } else {
+      showError(changedInAnotherTab
+        ? 'Practice changed in another tab. Reload this page to continue.'
+        : 'Your changes could not be saved. Try again.');
       retryButton?.remove();
     }
     return;
@@ -312,9 +319,7 @@ function renderSession(practice: Practice, session: NonNullable<Practice['sessio
   const undo = find<HTMLButtonElement>('#undo');
   if (session.undo) {
     undo.hidden = false;
-    undo.addEventListener('click', () => void saveAndRender(undoAttempt(practice, new Date()), {
-      retryMessage: 'Undo could not be saved.',
-    }));
+    undo.addEventListener('click', () => void saveAndRender(undoAttempt(practice, new Date()), { retryAction: 'undo' }));
   }
 
   const heading = find<HTMLElement>('#practice-word');
@@ -349,7 +354,7 @@ function renderSession(practice: Practice, session: NonNullable<Practice['sessio
   find('#reveal').addEventListener('click', () => void saveAndRender(setPromptStep(practice, 'reveal')));
   for (const outcome of ['correct', 'incorrect'] as const) {
     find(`#${outcome}`).addEventListener('click', () => void saveAndRender(markAttempt(practice, outcome, new Date()), {
-      retryMessage: `The ${outcome} mark could not be saved.`,
+      retryAction: outcome,
     }));
   }
 }

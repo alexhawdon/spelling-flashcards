@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { addWord } from './word-list-actions';
 
 const practiceTime = '2026-11-25T12:00:00';
@@ -23,6 +23,13 @@ async function abortNextSave(page: Page) {
       request.addEventListener('success', () => this.transaction.abort(), { once: true });
       return request;
     };
+  });
+}
+
+async function clickRetryTwice(retry: Locator) {
+  await retry.evaluate((button: HTMLButtonElement) => {
+    button.click();
+    button.click();
   });
 }
 
@@ -379,10 +386,8 @@ test('retries a failed mark and restores just one attempt and review after reloa
   await expect(word).toBeVisible();
   await expect(saveError).toBeVisible();
 
-  await retry.evaluate((button: HTMLButtonElement) => {
-    button.click();
-    button.click();
-  });
+  await page.clock.setFixedTime(new Date('2026-11-25T12:00:30'));
+  await clickRetryTwice(retry);
   const caughtUp = page.getByRole('heading', { name: 'All caught up' });
   const result = page.getByText('0 of 1 correct');
   const nextReview = page.getByText(/^Next review/).locator('time');
@@ -398,6 +403,42 @@ test('retries a failed mark and restores just one attempt and review after reloa
   await expect(result).toBeVisible();
   await expect(nextReview).toHaveAttribute('datetime', scheduledReview);
 });
+
+for (const [otherWord, scenario] of [
+  [false, 'the session would have caught up'],
+  [true, 'a new word would have been next'],
+] as const) {
+  test(`retry advances to a newly due word when ${scenario}`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date(practiceTime));
+    await page.goto('/');
+    await addWord(page, 'because');
+    const start = page.getByRole('button', { name: 'Start session' });
+    await start.click();
+    await markWord(page, 'Correct');
+    await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
+    await page.getByRole('button', { name: 'Finish session' }).click();
+
+    await page.clock.setFixedTime(new Date('2026-11-25T12:05:00'));
+    await addWord(page, 'through');
+    if (otherWord) await addWord(page, 'enough');
+    await start.click();
+    const currentWord = page.getByRole('heading', { name: 'through', exact: true });
+    await expect(currentWord).toBeVisible();
+    await abortNextSave(page);
+    await markWord(page, 'Correct');
+    const retry = page.getByRole('button', { name: 'Retry', exact: true });
+    await expect(retry).toBeVisible();
+    await expect(currentWord).toBeVisible();
+
+    await page.clock.setFixedTime(new Date('2026-11-25T12:10:00'));
+    await retry.click();
+    const dueWord = page.getByRole('heading', { name: 'because', exact: true });
+    await expect(dueWord).toBeVisible();
+    await page.reload();
+    await page.getByRole('button', { name: 'Resume session' }).click();
+    await expect(dueWord).toBeVisible();
+  });
+}
 
 test('retries a failed undo and restores the previous attempt state and review schedule', async ({ page }) => {
   await page.clock.setFixedTime(new Date(practiceTime));
@@ -441,10 +482,7 @@ test('retries a failed undo and restores the previous attempt state and review s
   await expect(result).toBeVisible();
   await expect(nextReview).toHaveAttribute('datetime', scheduledReview);
 
-  await retry.evaluate((button: HTMLButtonElement) => {
-    button.click();
-    button.click();
-  });
+  await clickRetryTwice(retry);
   await expect(word).toBeVisible();
   await expect(page.getByText('Read aloud')).toBeVisible();
   await expect(undo).toBeHidden();
