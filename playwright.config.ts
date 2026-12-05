@@ -10,7 +10,9 @@ export default defineConfig({
     { name: 'Mobile Safari', use: { ...devices['iPhone 13'] } },
   ],
   webServer: {
-    command: 'npm run dev -- --host 127.0.0.1 --port 4173 --strictPort',
+    command: process.env.PLAYWRIGHT_USE_BUILD
+      ? 'npm exec --no -- vite preview --host 127.0.0.1 --port 4173 --strictPort'
+      : 'npm run dev -- --host 127.0.0.1 --port 4173 --strictPort',
     url: baseURL,
   },
 });

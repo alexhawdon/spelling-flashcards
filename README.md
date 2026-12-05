@@ -23,6 +23,7 @@ Run `npm run dev` and open the local URL that Vite prints. For testing on a phon
 | `npm run format` | Format the TypeScript, CSS, and JSON files covered by Biome. |
 | `npm run check` | Check formatting, lint, type-check, and build the static app in `dist/`. |
 | `npm test` | Run the Playwright suite in Chromium and WebKit with mobile emulation. |
+| `npm run test:hosting` | Check which GitHub CI builds qualify for Cloudflare previews. |
 | `npm test -- tests/practice.spec.ts --project='Mobile Safari'` | Run one test file in one browser project. |
 | `npm test -- --ui` | Explore and rerun tests in the Playwright UI. |
 
@@ -47,4 +48,4 @@ Dependabot opens weekly npm and GitHub Actions update PRs. Routine releases have
 | [`src/progress.ts`](src/progress.ts) | Weekly review accuracy. |
 | [`src/storage.ts`](src/storage.ts) | Read and save practice in IndexedDB. |
 
-See the [glossary](GLOSSARY.md) for product terms and the [IndexedDB decision](docs/adr/0001-store-practice-in-indexeddb.md) for the persistence design. The next hosting milestone is a static Cloudflare deployment. Moving practice to central storage is a later change.
+See the [glossary](GLOSSARY.md) for product terms, the [IndexedDB decision](docs/adr/0001-store-practice-in-indexeddb.md) for the persistence design, and the [private Cloudflare hosting runbook](docs/cloudflare-hosting.md) for setup, verification, and recovery.

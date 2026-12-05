@@ -1,0 +1,196 @@
+name: Cloudflare previews
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  pull_request_target:
+    branches: [main]
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Closed pull request number
+        required: true
+        type: number
+
+permissions: {}
+
+jobs:
+  resolve:
+    name: Find checked PR build
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      number: ${{ steps.candidate.outputs.number }}
+      revision: ${{ steps.candidate.outputs.revision }}
+      artifact-id: ${{ steps.candidate.outputs.artifact_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .tool-versions
+      - id: candidate
+        run: node .github/scripts/preview.mjs resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  preview:
+    name: Publish private preview
+    if: needs.resolve.outputs.number != ''
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    environment: cloudflare-preview
+    concurrency:
+      group: cloudflare-preview-pr-${{ needs.resolve.outputs.number }}
+      queue: max
+    env:
+      PR_NUMBER: ${{ needs.resolve.outputs.number }}
+      REVISION: ${{ needs.resolve.outputs.revision }}
+    steps:
+      # workflow_run checks out main. The PR contributes only the downloaded static files.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .tool-versions
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.resolve.outputs.artifact-id }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+          path: ${{ runner.temp }}/preview-site
+      - name: Check the artifact contains static files
+        run: |
+          site="$RUNNER_TEMP/preview-site"
+          unexpected=$(find "$site" ! -type f ! -type d -print -quit)
+          test -z "$unexpected"
+          test -f "$site/index.html"
+      - name: Recheck the open PR and its checked revision
+        id: current
+        run: node .github/scripts/preview.mjs verify "$PR_NUMBER" "$REVISION"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Publish checked build to the PR preview
+        id: publish
+        if: steps.current.outputs.publish == 'true'
+        env:
+          CF_SEND_TELEMETRY: 'false'
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          : "${CLOUDFLARE_ACCOUNT_ID:?Set the Cloudflare account ID}"
+          : "${CLOUDFLARE_API_TOKEN:?Complete the preview bootstrap first}"
+          name="pr-$PR_NUMBER"
+          preview=$(npm exec --no -- cf previews deploy "$RUNNER_TEMP/preview-site" --preview-name "$name" --quiet)
+          url=$(jq -er --arg prefix "$name-spelling-flashcards-preview." '
+            select(.preview_name == $preview_name) |
+            .preview_urls[] | select(type == "string") |
+            sub("^https://"; "") |
+            select(startswith($prefix) and test("^[a-z0-9-]+\\.[a-z0-9-]+\\.workers\\.dev$")) |
+            "https://" + .
+          ' --arg preview_name "$name" <<< "$preview")
+          deployment=$(jq -er '.deployment_id | select(length > 0)' <<< "$preview")
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          printf 'Published Git commit %s in Cloudflare Preview deployment %s.\n' "$REVISION" "$deployment" >> "$GITHUB_STEP_SUMMARY"
+          jq -r '.deployment_urls[]' <<< "$preview" >> "$GITHUB_STEP_SUMMARY"
+      - name: Update the PR’s preview comment
+        if: steps.publish.outputs.url != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW_URL: ${{ steps.publish.outputs.url }}
+        run: |
+          marker='<!-- spelling-flashcards-preview -->'
+          body=$(printf '%s\n[Open the private preview](%s)\n\nBuilt from Git commit %s.' "$marker" "$PREVIEW_URL" "$REVISION")
+          endpoint="repos/$GITHUB_REPOSITORY/issues"
+          comment_id=$(gh api --paginate --slurp "$endpoint/$PR_NUMBER/comments" | jq -r --arg marker "$marker" '
+            [ .[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($marker))) ] |
+            first | .id // empty
+          ')
+          if [[ -n "$comment_id" ]]; then
+            gh api --method PATCH "$endpoint/comments/$comment_id" -f body="$body" --silent
+          else
+            gh api --method POST "$endpoint/$PR_NUMBER/comments" -f body="$body" --silent
+          fi
+
+  cleanup:
+    name: Retire private preview
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'pull_request_target' &&
+         github.event.pull_request.head.repo.id == github.event.repository.id &&
+         github.event.pull_request.user.login != 'dependabot[bot]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    environment: cloudflare-preview
+    concurrency:
+      group: cloudflare-preview-pr-${{ github.event.pull_request.number || inputs.pr }}
+      queue: max
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .tool-versions
+      - run: npm ci --ignore-scripts
+      - name: Verify the PR is closed
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
+          state=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .state)
+          if [[ "$state" == closed ]]; then
+            echo 'closed=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Delete only the named Preview and its deployments
+        if: steps.current.outputs.closed == 'true'
+        env:
+          CF_SEND_TELEMETRY: 'false'
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          : "${CLOUDFLARE_ACCOUNT_ID:?Set the Cloudflare account ID}"
+          : "${CLOUDFLARE_API_TOKEN:?Complete the preview bootstrap first}"
+          worker=spelling-flashcards-preview
+          name="pr-$PR_NUMBER"
+          response=$(mktemp)
+          status=$(curl --silent --show-error --retry 3 --max-time 30 --output "$response" --write-out '%{http_code}' \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/workers/$worker/previews/$name")
+          if [[ "$status" == 404 ]]; then
+            echo "$name is already absent." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ "$status" != 200 ]] || ! jq -e '.success == true' "$response" > /dev/null; then
+            echo "Could not look up $name (HTTP $status)." >&2
+            jq -c '.errors // empty' "$response" >&2
+            exit 1
+          fi
+          npm exec --no -- cf previews delete "$name" --worker "$worker" --force
+          echo "Retired $name and its deployments." >> "$GITHUB_STEP_SUMMARY"
