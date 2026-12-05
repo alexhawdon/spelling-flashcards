@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+
+if [ ! -x node_modules/.bin/biome ]; then
+  printf '%s\n' 'Run ./bin/setup to install the formatter and linter, then retry the commit.' >&2
+  exit 1
+fi
+
+# Check the index in isolation so partially staged files use their staged contents.
+staged_tree=$(mktemp -d "${TMPDIR:-/tmp}/spelling-pre-commit.XXXXXX")
+trap 'rm -rf -- "$staged_tree"' EXIT
+git checkout-index --all --prefix="$staged_tree/"
+ln -s "$PWD/node_modules" "$staged_tree/node_modules"
+
+npm --prefix "$staged_tree" run format:check
+npm --prefix "$staged_tree" run lint

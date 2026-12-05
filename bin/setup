@@ -25,4 +25,25 @@ fi
 asdf exec npm ci
 asdf exec npm exec --no -- playwright install chromium webkit
 
+if git_prefix=$(git rev-parse --show-prefix 2>/dev/null) && [ -z "$git_prefix" ]; then
+  hooks_path=$(git config --get core.hooksPath || true)
+  if [ -z "$hooks_path" ]; then
+    for hook in "$(git rev-parse --git-path hooks)"/*; do
+      case "$hook" in
+        *.sample) continue ;;
+      esac
+      if [ -f "$hook" ] && [ -x "$hook" ]; then
+        hooks_path=$(dirname "$hook")
+        break
+      fi
+    done
+  fi
+
+  case "$hooks_path" in
+    '') git config --local core.hooksPath .githooks ;;
+    .githooks) ;;
+    *) printf 'Using existing Git hooks in %s. To include this project’s checks, invoke .githooks/pre-commit from your pre-commit hook.\n' "$hooks_path" ;;
+  esac
+fi
+
 printf '%s\n' 'Setup complete. Run npm run dev to start the app or npm test to run the browser suite.'

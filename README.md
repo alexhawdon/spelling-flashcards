@@ -26,6 +26,10 @@ Run `npm run dev` and open the local URL that Vite prints. For testing on a phon
 | `npm test -- tests/practice.spec.ts --project='Mobile Safari'` | Run one test file in one browser project. |
 | `npm test -- --ui` | Explore and rerun tests in the Playwright UI. |
 
+### Pre-commit checks
+
+`./bin/setup` enables the [Git pre-commit hook](.githooks/pre-commit) when the clone has no existing hooks. The hook checks formatting and lint against the staged snapshot. If formatting fails, run `npm run format`, review the changes, and stage the intended fixes. Type-checking, the build, and browser tests run in CI.
+
 ## Pull requests
 
 Open a PR from a feature branch. GitHub Actions runs the same checks and browser suite on PRs and pushes to `main`. The maintainer reviews the diff and decides when to squash-merge. See [agent instructions](AGENTS.md) for the handoff.
