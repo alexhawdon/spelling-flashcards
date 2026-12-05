@@ -1,0 +1,44 @@
+# Spelling Flashcards
+
+A parent adds words, prompts a child to spell them, marks each attempt, and tracks progress. The app saves practice in IndexedDB for the current browser and site address.
+
+## Setup
+
+Use a shell on macOS, Linux, or WSL. Install [asdf](https://asdf-vm.com/guide/getting-started.html), put its shims on `PATH`, and add the Node.js plugin once per machine.
+
+```sh
+asdf plugin add nodejs https://github.com/asdf-vm/asdf-nodejs.git
+./bin/setup
+```
+
+`./bin/setup` installs the Node.js version from `.tool-versions`, installs dependencies from the npm lockfile, and downloads the Playwright browsers. Run it again after a Node.js or Playwright version update. If Playwright reports missing system libraries on Linux or WSL, install them with `npm exec --no -- playwright install-deps chromium webkit`. That command may ask for `sudo`.
+
+Run `npm run dev` and open the local URL that Vite prints. For testing on a phone over Wi-Fi with Windows and WSL, see the [phone preview guide](.agents/skills/dev-server/SKILL.md).
+
+## Development
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Start the Vite development server with live reload. |
+| `npm run format` | Format the TypeScript, CSS, and JSON files covered by Biome. |
+| `npm run check` | Check formatting, lint, type-check, and build the static app in `dist/`. |
+| `npm test` | Run the Playwright suite in Chromium and WebKit with mobile emulation. |
+| `npm test -- tests/practice.spec.ts --project='Mobile Safari'` | Run one test file in one browser project. |
+| `npm test -- --ui` | Explore and rerun tests in the Playwright UI. |
+
+## Pull requests
+
+Open a PR from a feature branch. GitHub Actions runs the same checks and browser suite on PRs and pushes to `main`. The maintainer reviews the diff and decides when to squash-merge. See [agent instructions](AGENTS.md) for the handoff.
+
+Dependabot opens weekly npm and GitHub Actions update PRs. Routine releases have a seven-day cooldown, and npm applies the same minimum release age when resolving dependency changes. Clean installs use the committed lockfile. For a maintainer-approved urgent npm fix, pass `--min-release-age-exclude=package-name` to the npm install command for the affected package. Review the resulting lockfile diff and run CI as usual.
+
+## Project map
+
+| File | Responsibility |
+| --- | --- |
+| [`src/main.ts`](src/main.ts) | Render the screens and handle user actions. |
+| [`src/practice.ts`](src/practice.ts) | Word lists, sessions, attempts, and review scheduling. |
+| [`src/progress.ts`](src/progress.ts) | Weekly review accuracy. |
+| [`src/storage.ts`](src/storage.ts) | Read and save practice in IndexedDB. |
+
+See the [glossary](GLOSSARY.md) for product terms and the [IndexedDB decision](docs/adr/0001-store-practice-in-indexeddb.md) for the persistence design. The next hosting milestone is a static Cloudflare deployment. Moving practice to central storage is a later change.
