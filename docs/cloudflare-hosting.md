@@ -1,0 +1,47 @@
+# Private Cloudflare hosting
+
+Spelling Flashcards uses Workers Static Assets and Cloudflare Access on the Free plans. Each browser and site address has its own IndexedDB practice. Use the same production address for regular practice and synthetic Words in previews.
+
+## Bootstrap the account
+
+1. In **Workers & Pages**, initialize the account's `workers.dev` subdomain. Keep this name stable because changing it creates a new browser origin. Enable **Cloudflare One** on the Free plan. [Workers subdomain](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/) · [Zero Trust setup](https://developers.cloudflare.com/learning-paths/clientless-access/initial-setup/create-zero-trust-org/)
+2. After [project setup](../README.md#setup), sign in to the pinned CLI with the account owner and select this account. From the repository root, create both Workers using only a disposable placeholder. The bootstrap modes disable both primary and preview URLs. Check the two Workers' **Domains** tabs for those settings and for the absence of custom domains and routes.
+
+   ```sh
+   npm exec --no -- cf auth login
+   placeholder=$(mktemp -d)
+   printf '%s\n' 'Spelling Flashcards access check' > "$placeholder/index.html"
+   cp "$placeholder/index.html" "$placeholder/access-check.txt"
+   npm exec --no -- cf deploy "$placeholder" --mode bootstrap
+   npm exec --no -- cf deploy "$placeholder" --mode bootstrap-preview
+   ```
+
+3. In **Zero Trust**, enable **One-time PIN** as a login method. Set the **global session** to **1 month**. Create one reusable **Allow** policy with **Include → Emails** and the two complete parent email addresses. Have the policy inherit the application session duration. Keep the addresses in Cloudflare. [Email PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/) · [Access policies](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/) · [Session management](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/)
+4. On each Worker's **Access** tab, select **Protect this Worker behind Access**, choose **All traffic**, attach the reusable policy, and apply it. In both resulting Access applications, select **One-time PIN** as the only login method and set **Application session duration** to **1 month**. Confirm the Worker-level applications are active before changing any hostname switches. [Protect one Worker](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#protect-one-worker)
+5. In **Domains → Worker URL**, enable the primary URL for `spelling-flashcards` and Preview URLs for `spelling-flashcards-preview`. Leave production Preview URLs and the preview Worker's primary URL disabled. [Preview host configuration](https://developers.cloudflare.com/workers/previews/custom-domains/#enable-workersdev-preview-urls)
+6. Publish a disposable preview using the placeholder. Test the production hostname, the stable preview hostname and the deployment hostname printed by the CLI. For each, request `/` and `/access-check.txt` in a signed-out browser and confirm Access intercepts the request. Complete a login with an allowed address and check that an unlisted address cannot reach either file. Confirm the preview Worker's primary hostname serves no placeholder. Disable any unexpected route before continuing. Delete the disposable preview after the checks.
+
+   ```sh
+   npm exec --no -- cf previews deploy "$placeholder" --preview-name access-check
+   npm exec --no -- cf previews delete access-check --worker spelling-flashcards-preview
+   ```
+
+## Connect GitHub Actions
+
+1. Add the **repository variable** `CLOUDFLARE_ACCOUNT_ID` in **Settings → Secrets and variables → Actions**. Create two environments named `cloudflare-production` and `cloudflare-preview`. For each, choose **Selected branches and tags**, add the branch `main`, and leave tags unselected. [GitHub deployment environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+2. Create two account-owned Cloudflare API tokens. Grant the production token **Editor** on `spelling-flashcards`. Grant the preview token **Admin** on the single `spelling-flashcards-preview` Worker for publish and deletion of named Previews. Keep each token scoped to its Worker. Add each as an **environment secret** named `CLOUDFLARE_API_TOKEN` in its matching GitHub environment. [Per-Worker roles and tokens](https://developers.cloudflare.com/workers/authorization/workers/)
+3. Under **Settings → Actions → Policies**, scope an active event policy to `.github/workflows/cloudflare-previews.yml` and allow `workflow_run`, `workflow_dispatch`, and `pull_request_target`. GitHub blocks `pull_request_target` by default on public repositories. The cleanup handler uses that event to run trusted code from `main` even when a PR has conflicts or closes against another branch. [GitHub event policies](https://docs.github.com/en/actions/how-tos/administer/control-workflow-execution#restrict-events)
+4. After the maintainer merges the workflow PR, open **Actions → CI** for the resulting push to `main`. Check that **Project checks**, **Browser tests**, and **Publish production** pass. If bootstrap finished after that run, rerun its failed jobs while its commit is still the head of `main`. The publish job records the full Git SHA and Cloudflare version ID in its summary. Cloudflare records the Git SHA as the version tag.
+
+## Verify the rollout
+
+- Visit production on both parents' devices, sign in with their approved addresses, and add a Word, complete a Session, and check progress. Confirm practice persists when revisiting the address in the same browser. Confirm the global and application sessions are both set to one month.
+- Take a real static asset path from the signed-in page's network panel. Repeat the signed-out and unlisted-address checks against the page and that asset in production and on both kinds of PR preview URL. Test the disabled primary URL of the preview Worker and confirm production Version URLs remain disabled.
+- Open two same-repository PRs targeting `main`. Check that each gets one preview comment and that the URLs have independent IndexedDB data in the same browser. Push an update to one PR and check its stable URL and updated comment SHA against CI's actual checkout. The individual deployment URLs are in the preview job summary. Check a fork and a Dependabot PR for ordinary CI with no hosted preview. Close one test PR without merging and merge the other. Confirm that both stable URLs and the saved deployment URLs have stopped serving app content, including in an already signed-in browser.
+- Compare the active production version and SHA against the checked merge. Confirm a failed check leaves the previous version active. After a newer successful release, rerun an older `main` workflow and confirm its publish job skips the stale SHA. Exercise rollback after two good production versions exist and verify the active version and app afterwards.
+
+## Retry cleanup or recover a release
+
+For a missed preview cleanup, open **Actions → Cloudflare previews → Run workflow**, select `main`, and enter the closed PR number. The job checks current PR state and deletes only `pr-<number>` and its deployments. An already absent Preview is a successful retry. Check the saved stable and deployment URLs and confirm another PR's preview still works.
+
+If publishing fails after Cloudflare makes changes, open **Workers & Pages → spelling-flashcards → Deployments** and compare the active version and its Git SHA tag to the workflow before retrying. To recover from a live regression, choose the last good version's menu and select **Rollback**. Confirm it receives 100% of traffic, test the stable URL, and fix or revert the change on `main` so the next release includes the correction. [Dashboard rollback](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/#via-the-cloudflare-dashboard)
