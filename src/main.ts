@@ -1,7 +1,20 @@
 import {
-  activeWords, addWord, advanceSession, editWord, findWord, finishSession, isRecentWord, markAttempt,
-  nextScheduledReview, removeWord, resumeSession, setPromptStep, startSession, undoAttempt,
-  type Practice, type SessionStartView,
+  activeWords,
+  addWord,
+  advanceSession,
+  editWord,
+  findWord,
+  finishSession,
+  isRecentWord,
+  markAttempt,
+  nextScheduledReview,
+  removeWord,
+  resumeSession,
+  setPromptStep,
+  startSession,
+  undoAttempt,
+  type Practice,
+  type SessionStartView,
 } from './practice';
 import { weeklyReviewAccuracy } from './progress';
 import { openPracticeDatabase, PracticeChangedError, readPractice, savePractice } from './storage';
@@ -90,17 +103,24 @@ async function saveAndRender(next: Practice, options: SaveOptions = {}) {
   } catch (error) {
     const changedInAnotherTab = error instanceof PracticeChangedError;
     if (retryAction && !changedInAnotherTab) {
-      showError(retryAction === 'undo' ? 'Undo could not be saved.' : `The ${retryAction} mark could not be saved.`);
+      showError(
+        retryAction === 'undo'
+          ? 'Undo could not be saved.'
+          : `The ${retryAction} mark could not be saved.`
+      );
       showRetry(retryButton, () => {
         if (saving || saved.revision !== revision) return;
         const now = new Date();
-        const pending = retryAction === 'undo' ? resumeSession(next, now) : advanceSession(next, now);
+        const pending =
+          retryAction === 'undo' ? resumeSession(next, now) : advanceSession(next, now);
         void saveAndRender(pending, options);
       });
     } else {
-      showError(changedInAnotherTab
-        ? 'Practice changed in another tab. Reload this page to continue.'
-        : 'Your changes could not be saved. Try again.');
+      showError(
+        changedInAnotherTab
+          ? 'Practice changed in another tab. Reload this page to continue.'
+          : 'Your changes could not be saved. Try again.'
+      );
       retryButton?.remove();
     }
     return;
@@ -138,7 +158,7 @@ function resultText(correct: number, total: number) {
 }
 
 function attemptResultText(attempts: { correct: boolean }[]) {
-  const correctCount = attempts.filter(attempt => attempt.correct).length;
+  const correctCount = attempts.filter((attempt) => attempt.correct).length;
   return resultText(correctCount, attempts.length);
 }
 
@@ -163,7 +183,7 @@ function renderWordList(practice: Practice, canPractice: boolean) {
     spelling.removeAttribute('aria-invalid');
   };
 
-  find('form').addEventListener('submit', event => {
+  find('form').addEventListener('submit', (event) => {
     event.preventDefault();
     if (saving) return;
     try {
@@ -191,9 +211,11 @@ function renderWordList(practice: Practice, canPractice: boolean) {
     button.focus();
   });
   find('#remove-word').addEventListener('click', () => {
-    if (editing) void saveAndRender(removeWord(practice, editing.spelling), {
-      viewAfterSave: 'word list', focus: '#spelling',
-    });
+    if (editing)
+      void saveAndRender(removeWord(practice, editing.spelling), {
+        viewAfterSave: 'word list',
+        focus: '#spelling',
+      });
   });
 
   const lastSession = practice.completedSessions.at(-1);
@@ -279,7 +301,7 @@ function renderWeeklyReviews(practice: Practice) {
 
     const accuracy = document.createElement('strong');
     accuracy.className = 'review-accuracy';
-    accuracy.textContent = `${Math.round(100 * correct / total)}%`;
+    accuracy.textContent = `${Math.round((100 * correct) / total)}%`;
     row.append(details, accuracy);
     list.append(row);
   }
@@ -287,7 +309,8 @@ function renderWeeklyReviews(practice: Practice) {
 
 function renderProgress(practice: Practice) {
   renderWeeklyReviews(practice);
-  const sessions = [...practice.completedSessions].reverse()
+  const sessions = [...practice.completedSessions]
+    .reverse()
     .sort((first, second) => second.startedAt.getTime() - first.startedAt.getTime());
   if (!sessions.length) return;
 
@@ -306,12 +329,16 @@ function renderProgress(practice: Practice) {
 function renderSession(practice: Practice, session: NonNullable<Practice['session']>) {
   find('#finish').addEventListener('click', () => {
     const destination = session.startedFrom ?? 'word list';
-    const focus = destination === 'progress' && session.attempts.length ? '#session-history-heading' : 'h1';
+    const focus =
+      destination === 'progress' && session.attempts.length ? '#session-history-heading' : 'h1';
     void saveAndRender(finishSession(practice), { viewAfterSave: destination, focus });
   });
 
   const fullscreen = find<HTMLButtonElement>('#fullscreen');
-  if (document.fullscreenEnabled && typeof document.documentElement.requestFullscreen === 'function') {
+  if (
+    document.fullscreenEnabled &&
+    typeof document.documentElement.requestFullscreen === 'function'
+  ) {
     fullscreen.hidden = false;
     fullscreen.addEventListener('click', toggleFullscreen);
   }
@@ -319,7 +346,10 @@ function renderSession(practice: Practice, session: NonNullable<Practice['sessio
   const undo = find<HTMLButtonElement>('#undo');
   if (session.undo) {
     undo.hidden = false;
-    undo.addEventListener('click', () => void saveAndRender(undoAttempt(practice, new Date()), { retryAction: 'undo' }));
+    undo.addEventListener(
+      'click',
+      () => void saveAndRender(undoAttempt(practice, new Date()), { retryAction: 'undo' })
+    );
   }
 
   const heading = find<HTMLElement>('#practice-word');
@@ -351,22 +381,31 @@ function renderSession(practice: Practice, session: NonNullable<Practice['sessio
     detail.hidden = false;
   }
   find<HTMLElement>('#practice-actions').hidden = false;
-  find('#reveal').addEventListener('click', () => void saveAndRender(setPromptStep(practice, 'reveal')));
+  find('#reveal').addEventListener(
+    'click',
+    () => void saveAndRender(setPromptStep(practice, 'reveal'))
+  );
   for (const outcome of ['correct', 'incorrect'] as const) {
-    find(`#${outcome}`).addEventListener('click', () => void saveAndRender(markAttempt(practice, outcome, new Date()), {
-      retryAction: outcome,
-    }));
+    find(`#${outcome}`).addEventListener(
+      'click',
+      () =>
+        void saveAndRender(markAttempt(practice, outcome, new Date()), {
+          retryAction: outcome,
+        })
+    );
   }
 }
 
 function renderReveal(practice: Practice, spelling: string) {
   const button = find<HTMLButtonElement>('#return-to-prompt');
   button.textContent = spelling;
-  const returnToPrompt = () => void saveAndRender(setPromptStep(practice, 'prompt'), {
-    viewAfterSave: 'session', focus: '#reveal',
-  });
+  const returnToPrompt = () =>
+    void saveAndRender(setPromptStep(practice, 'prompt'), {
+      viewAfterSave: 'session',
+      focus: '#reveal',
+    });
   button.addEventListener('click', returnToPrompt);
-  button.addEventListener('keydown', event => {
+  button.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') returnToPrompt();
   });
   button.focus({ preventScroll: true });
@@ -422,7 +461,8 @@ async function start() {
   } catch {
     const message = document.createElement('p');
     message.setAttribute('role', 'alert');
-    message.textContent = 'Practice could not be loaded. Check that browser storage is available and reload the page.';
+    message.textContent =
+      'Practice could not be loaded. Check that browser storage is available and reload the page.';
     app.replaceChildren(message);
   }
 }
