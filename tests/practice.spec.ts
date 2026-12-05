@@ -324,7 +324,7 @@ test('an aborted mark or undo keeps the previous attempt and review state togeth
   await page.getByRole('button', { name: 'Start session' }).click();
   await expect(page.getByRole('heading', { name: 'through' })).toBeVisible();
 
-  const saveError = page.getByRole('alert').getByText(/changes could not be saved/);
+  const saveError = page.getByRole('alert').getByText(/could not be saved/);
   await abortNextSave(page);
   await markWord(page, 'Correct');
   await expect(saveError).toBeVisible();
@@ -354,4 +354,142 @@ test('an aborted mark or undo keeps the previous attempt and review state togeth
   await expect(page.getByText('1 of 1 correct')).toBeVisible();
   await expect(nextReview).toHaveText(review);
   await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible();
+});
+
+test('retries a failed mark and restores just one attempt and review after reload', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(practiceTime));
+  await page.goto('/');
+  await addWord(page, 'through');
+  await page.getByRole('button', { name: 'Start session' }).click();
+  const word = page.getByRole('heading', { name: 'through', exact: true });
+  await expect(word).toBeVisible();
+
+  const saveError = page.getByRole('alert').getByText('The incorrect mark could not be saved.');
+  const retry = page.getByRole('button', { name: 'Retry', exact: true });
+  await abortNextSave(page);
+  await markWord(page, 'Incorrect');
+  await expect(saveError).toBeVisible();
+  await expect(retry).toBeVisible();
+  await expect(word).toBeVisible();
+  await expect(page.getByText('Read aloud')).toBeVisible();
+
+  await abortNextSave(page);
+  await retry.click();
+  await expect(retry).toBeEnabled();
+  await expect(word).toBeVisible();
+  await expect(saveError).toBeVisible();
+
+  await retry.evaluate((button: HTMLButtonElement) => {
+    button.click();
+    button.click();
+  });
+  const caughtUp = page.getByRole('heading', { name: 'All caught up' });
+  const result = page.getByText('0 of 1 correct');
+  const nextReview = page.getByText(/^Next review/).locator('time');
+  const scheduledReview = new Date('2026-11-25T12:01:00').toISOString();
+  await expect(caughtUp).toBeVisible();
+  await expect(retry).toBeHidden();
+  await expect(result).toBeVisible();
+  await expect(nextReview).toHaveAttribute('datetime', scheduledReview);
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Resume session' }).click();
+  await expect(caughtUp).toBeVisible();
+  await expect(result).toBeVisible();
+  await expect(nextReview).toHaveAttribute('datetime', scheduledReview);
+});
+
+test('retries a failed undo and restores the previous attempt state and review schedule', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(practiceTime));
+  await page.goto('/');
+  await addWord(page, 'through');
+  const start = page.getByRole('button', { name: 'Start session' });
+  const finish = page.getByRole('button', { name: 'Finish session' });
+  const word = page.getByRole('heading', { name: 'through', exact: true });
+  const caughtUp = page.getByRole('heading', { name: 'All caught up' });
+  await start.click();
+  await markWord(page, 'Correct');
+  await expect(caughtUp).toBeVisible();
+  await finish.click();
+  await expect(start).toBeVisible();
+
+  await page.clock.setFixedTime(new Date('2026-11-25T12:10:00'));
+  await start.click();
+  await expect(word).toBeVisible();
+  await markWord(page, 'Incorrect');
+  const result = page.getByText('0 of 1 correct');
+  const nextReview = page.getByText(/^Next review/).locator('time');
+  await expect(result).toBeVisible();
+  await expect(nextReview).toBeVisible();
+  const scheduledReview = (await nextReview.getAttribute('datetime'))!;
+
+  const undo = page.getByRole('button', { name: 'Undo', exact: true });
+  const retry = page.getByRole('button', { name: 'Retry', exact: true });
+  const saveError = page.getByRole('alert').getByText('Undo could not be saved.');
+  await abortNextSave(page);
+  await undo.click();
+  await expect(saveError).toBeVisible();
+  await expect(retry).toBeVisible();
+  await expect(caughtUp).toBeVisible();
+  await expect(result).toBeVisible();
+  await expect(nextReview).toHaveAttribute('datetime', scheduledReview);
+
+  await abortNextSave(page);
+  await retry.click();
+  await expect(retry).toBeEnabled();
+  await expect(caughtUp).toBeVisible();
+  await expect(result).toBeVisible();
+  await expect(nextReview).toHaveAttribute('datetime', scheduledReview);
+
+  await retry.evaluate((button: HTMLButtonElement) => {
+    button.click();
+    button.click();
+  });
+  await expect(word).toBeVisible();
+  await expect(page.getByText('Read aloud')).toBeVisible();
+  await expect(undo).toBeHidden();
+  await expect(retry).toBeHidden();
+  await page.reload();
+  await page.getByRole('button', { name: 'Resume session' }).click();
+  await expect(word).toBeVisible();
+  await expect(undo).toBeHidden();
+
+  await markWord(page, 'Correct');
+  await expect(page.getByText('1 of 1 correct')).toBeVisible();
+  await finish.click();
+  await expect(start).toBeVisible();
+  await page.clock.setFixedTime(new Date('2026-11-25T12:20:00'));
+  await start.click();
+  await expect(caughtUp).toBeVisible();
+});
+
+test('retry preserves an attempt saved in another tab', async ({ page, context }) => {
+  await page.clock.setFixedTime(new Date(practiceTime));
+  await page.goto('/');
+  await addWord(page, 'through');
+  await page.getByRole('button', { name: 'Start session' }).click();
+  const word = page.getByRole('heading', { name: 'through', exact: true });
+  await expect(word).toBeVisible();
+
+  await abortNextSave(page);
+  await markWord(page, 'Incorrect');
+  const retry = page.getByRole('button', { name: 'Retry', exact: true });
+  await expect(retry).toBeVisible();
+
+  const otherTab = await context.newPage();
+  await otherTab.clock.setFixedTime(new Date(practiceTime));
+  await otherTab.goto('/');
+  await otherTab.getByRole('button', { name: 'Resume session' }).click();
+  await markWord(otherTab, 'Correct');
+  await expect(otherTab.getByText('1 of 1 correct')).toBeVisible();
+
+  await retry.click();
+  await expect(page.getByRole('alert').getByText('Practice changed in another tab. Reload this page to continue.')).toBeVisible();
+  await expect(word).toBeVisible();
+  await expect(retry).toBeHidden();
+  await page.reload();
+  await page.getByRole('button', { name: 'Resume session' }).click();
+  await expect(page.getByText('1 of 1 correct')).toBeVisible();
+  await expect(page.getByText(/^Next review/).locator('time'))
+    .toHaveAttribute('datetime', new Date('2026-11-25T12:10:00').toISOString());
 });

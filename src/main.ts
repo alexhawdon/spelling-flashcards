@@ -14,6 +14,12 @@ const reviewDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeS
 
 type View = SessionStartView | 'session';
 
+interface SaveOptions {
+  viewAfterSave?: View;
+  focus?: string;
+  retryMessage?: string;
+}
+
 const viewButtons: Record<View, HTMLButtonElement> = {
   'word list': find('#nav-words', navigation),
   session: find('#nav-practice', navigation),
@@ -35,6 +41,20 @@ function showError(message: string) {
   find('#save-error').textContent = message;
 }
 
+function showRetry(existing: HTMLButtonElement | null, retry: () => void) {
+  const button = existing ?? document.createElement('button');
+  if (!existing) {
+    button.id = 'retry-save';
+    button.type = 'button';
+    button.className = 'secondary';
+    button.textContent = 'Retry';
+    find('#save-error').after(button);
+  }
+  button.onclick = retry;
+  button.disabled = false;
+  button.focus();
+}
+
 function syncFullscreen() {
   const isFullscreen = document.fullscreenElement === document.documentElement;
   if (isFullscreen && view !== 'session') {
@@ -54,16 +74,28 @@ async function toggleFullscreen() {
   }
 }
 
-async function saveAndRender(next: Practice, viewAfterSave = view, focus = 'h1') {
+async function saveAndRender(next: Practice, options: SaveOptions = {}) {
   if (saving || next === saved.practice) return;
 
+  const { viewAfterSave = view, focus = 'h1', retryMessage } = options;
+  const revision = saved.revision;
+  const retryButton = app.querySelector<HTMLButtonElement>('#retry-save');
+  if (retryButton) retryButton.disabled = true;
   saving = true;
   try {
-    saved = await savePractice(database, saved.revision, next);
+    saved = await savePractice(database, revision, next);
   } catch (error) {
-    showError(error instanceof PracticeChangedError
+    const changedInAnotherTab = error instanceof PracticeChangedError;
+    showError(changedInAnotherTab
       ? 'Practice changed in another tab. Reload this page to continue.'
-      : 'Your changes could not be saved. Try again.');
+      : retryMessage ?? 'Your changes could not be saved. Try again.');
+    if (retryMessage && !changedInAnotherTab) {
+      showRetry(retryButton, () => {
+        if (saved.revision === revision) void saveAndRender(next, options);
+      });
+    } else {
+      retryButton?.remove();
+    }
     return;
   } finally {
     saving = false;
@@ -84,7 +116,7 @@ function openSession() {
     view = 'session';
     render('h1');
   } else {
-    void saveAndRender(next, 'session');
+    void saveAndRender(next, { viewAfterSave: 'session' });
   }
 }
 
@@ -132,7 +164,7 @@ function renderWordList(practice: Practice, canPractice: boolean) {
       const next = editing
         ? editWord(practice, editing.spelling, spelling.value, promptSentence.value, now)
         : addWord(practice, spelling.value, promptSentence.value, now);
-      void saveAndRender(next, 'word list', '#spelling');
+      void saveAndRender(next, { viewAfterSave: 'word list', focus: '#spelling' });
     } catch (error) {
       spellingError.textContent = (error as Error).message;
       spelling.setAttribute('aria-invalid', 'true');
@@ -152,7 +184,9 @@ function renderWordList(practice: Practice, canPractice: boolean) {
     button.focus();
   });
   find('#remove-word').addEventListener('click', () => {
-    if (editing) void saveAndRender(removeWord(practice, editing.spelling), 'word list', '#spelling');
+    if (editing) void saveAndRender(removeWord(practice, editing.spelling), {
+      viewAfterSave: 'word list', focus: '#spelling',
+    });
   });
 
   const lastSession = practice.completedSessions.at(-1);
@@ -266,7 +300,7 @@ function renderSession(practice: Practice, session: NonNullable<Practice['sessio
   find('#finish').addEventListener('click', () => {
     const destination = session.startedFrom ?? 'word list';
     const focus = destination === 'progress' && session.attempts.length ? '#session-history-heading' : 'h1';
-    void saveAndRender(finishSession(practice), destination, focus);
+    void saveAndRender(finishSession(practice), { viewAfterSave: destination, focus });
   });
 
   const fullscreen = find<HTMLButtonElement>('#fullscreen');
@@ -278,7 +312,9 @@ function renderSession(practice: Practice, session: NonNullable<Practice['sessio
   const undo = find<HTMLButtonElement>('#undo');
   if (session.undo) {
     undo.hidden = false;
-    undo.addEventListener('click', () => void saveAndRender(undoAttempt(practice, new Date())));
+    undo.addEventListener('click', () => void saveAndRender(undoAttempt(practice, new Date()), {
+      retryMessage: 'Undo could not be saved.',
+    }));
   }
 
   const heading = find<HTMLElement>('#practice-word');
@@ -311,14 +347,19 @@ function renderSession(practice: Practice, session: NonNullable<Practice['sessio
   }
   find<HTMLElement>('#practice-actions').hidden = false;
   find('#reveal').addEventListener('click', () => void saveAndRender(setPromptStep(practice, 'reveal')));
-  find('#correct').addEventListener('click', () => void saveAndRender(markAttempt(practice, 'correct', new Date())));
-  find('#incorrect').addEventListener('click', () => void saveAndRender(markAttempt(practice, 'incorrect', new Date())));
+  for (const outcome of ['correct', 'incorrect'] as const) {
+    find(`#${outcome}`).addEventListener('click', () => void saveAndRender(markAttempt(practice, outcome, new Date()), {
+      retryMessage: `The ${outcome} mark could not be saved.`,
+    }));
+  }
 }
 
 function renderReveal(practice: Practice, spelling: string) {
   const button = find<HTMLButtonElement>('#return-to-prompt');
   button.textContent = spelling;
-  const returnToPrompt = () => void saveAndRender(setPromptStep(practice, 'prompt'), 'session', '#reveal');
+  const returnToPrompt = () => void saveAndRender(setPromptStep(practice, 'prompt'), {
+    viewAfterSave: 'session', focus: '#reveal',
+  });
   button.addEventListener('click', returnToPrompt);
   button.addEventListener('keydown', event => {
     if (event.key === 'Escape') returnToPrompt();

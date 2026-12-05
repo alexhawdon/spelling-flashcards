@@ -207,6 +207,10 @@ input {
   margin-top: 1rem;
 }
 
+#retry-save {
+  margin-top: 0.5rem;
+}
+
 .word-list {
   margin-block: 1rem 0;
   padding: 0;
