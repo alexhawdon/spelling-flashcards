@@ -32,7 +32,7 @@ Run `npm run dev` and open the local URL that Vite prints. For testing on a phon
 
 ## Pull requests
 
-Open a PR from a feature branch. GitHub Actions runs the same checks and browser suite on PRs and pushes to `main`. The maintainer reviews the diff and decides when to squash-merge. See [agent instructions](AGENTS.md) for the handoff.
+Open a PR from a feature branch. GitHub Actions runs the same checks and browser suite on PRs and pushes to `main`. The required Project checks job also reviews dependency changes on PRs and blocks newly introduced known vulnerabilities in runtime and development dependencies. The maintainer reviews the diff and decides when to squash-merge. See [agent instructions](AGENTS.md) for the handoff.
 
 Dependabot opens weekly npm and GitHub Actions update PRs. Routine releases have a seven-day cooldown, and npm applies the same minimum release age when resolving dependency changes. Clean installs use the committed lockfile. For a maintainer-approved urgent npm fix, pass `--min-release-age-exclude=package-name` to the npm install command for the affected package. Review the resulting lockfile diff and run CI as usual.
 
