@@ -1,0 +1,49 @@
+#!/bin/sh
+set -eu
+
+cd "$(dirname "$0")/.."
+
+if ! command -v asdf >/dev/null 2>&1; then
+  printf '%s\n' 'Install asdf, add its shims to PATH, then rerun ./bin/setup.' \
+    'https://asdf-vm.com/guide/getting-started.html' >&2
+  exit 1
+fi
+
+if ! asdf plugin list | grep -qx nodejs; then
+  printf '%s\n' 'Install the Node.js plugin, then rerun ./bin/setup:' \
+    '  asdf plugin add nodejs https://github.com/asdf-vm/asdf-nodejs.git' >&2
+  exit 1
+fi
+
+asdf install nodejs
+
+if [ "$(node --version 2>/dev/null || true)" != "$(asdf exec node --version)" ]; then
+  printf '%s\n' 'Put the asdf shims before other Node.js installations on PATH, then rerun ./bin/setup.' >&2
+  exit 1
+fi
+
+asdf exec npm ci
+asdf exec npm exec --no -- playwright install chromium webkit
+
+if git_prefix=$(git rev-parse --show-prefix 2>/dev/null) && [ -z "$git_prefix" ]; then
+  hooks_path=$(git config --get core.hooksPath || true)
+  if [ -z "$hooks_path" ]; then
+    for hook in "$(git rev-parse --git-path hooks)"/*; do
+      case "$hook" in
+        *.sample) continue ;;
+      esac
+      if [ -f "$hook" ] && [ -x "$hook" ]; then
+        hooks_path=$(dirname "$hook")
+        break
+      fi
+    done
+  fi
+
+  case "$hooks_path" in
+    '') git config --local core.hooksPath .githooks ;;
+    .githooks) ;;
+    *) printf 'Using existing Git hooks in %s. To include this project’s checks, invoke .githooks/pre-commit from your pre-commit hook.\n' "$hooks_path" ;;
+  esac
+fi
+
+printf '%s\n' 'Setup complete. Run npm run dev to start the app or npm test to run the browser suite.'

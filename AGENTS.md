@@ -1,3 +1,9 @@
+## Development
+
+- Run [project setup](README.md#setup) when the pinned Node.js, dependencies, or Playwright browsers are missing.
+- Run `npm run check` before handing over a change. Run `npm test` for changes to app behavior or the browser suite. Include the verification results in the handoff.
+- Use a feature branch and PR for changes to `main`. Hand the PR to the maintainer for review. Approve a PR, enable auto-merge, or merge only when the maintainer explicitly directs that action for that PR.
+
 ## Agent skills
 
 ### Issue tracker

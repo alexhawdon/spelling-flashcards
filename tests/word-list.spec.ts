@@ -3,7 +3,9 @@ import { addWord } from './word-list-actions';
 
 const practiceTime = '2026-11-25T12:00:00';
 
-test('shows the newest words first and labels words added in the last seven days', async ({ page }) => {
+test('shows the newest words first and labels words added in the last seven days', async ({
+  page,
+}) => {
   await page.clock.setFixedTime(new Date('2026-11-18T12:00:00Z'));
   await page.goto('/');
   await addWord(page, 'because');
@@ -82,7 +84,9 @@ test('rejects an active duplicate and corrects a new word in place', async ({ pa
   const save = page.getByRole('button', { name: 'Save changes' });
   await spelling.fill('  Café  ');
   await save.click();
-  await expect(page.getByRole('alert').filter({ hasText: 'That spelling is already on your word list.' })).toBeVisible();
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'That spelling is already on your word list.' })
+  ).toBeVisible();
   await expect(spellings).toHaveText(['cafe', 'Café', 'caff']);
 
   await spelling.fill('  café  ');
@@ -92,7 +96,9 @@ test('rejects an active duplicate and corrects a new word in place', async ({ pa
   await expect(page.getByRole('heading', { name: 'café', exact: true })).toBeVisible();
 });
 
-test('changing a practised spelling starts it fresh and re-adding the original restores its review', async ({ page }) => {
+test('changing a practised spelling starts it fresh and re-adding the original restores its review', async ({
+  page,
+}) => {
   await page.clock.setFixedTime(new Date(practiceTime));
   await page.goto('/');
   await addWord(page, 'loose');
@@ -133,7 +139,9 @@ test('changing a practised spelling starts it fresh and re-adding the original r
   await expect(page.getByRole('heading', { name: 'loose', exact: true })).toBeVisible();
 });
 
-test('removes a word from practice and restores its scheduled review by editing another spelling', async ({ page }) => {
+test('removes a word from practice and restores its scheduled review by editing another spelling', async ({
+  page,
+}) => {
   await page.clock.setFixedTime(new Date(practiceTime));
   await page.goto('/');
   await addWord(page, 'through');
@@ -175,7 +183,9 @@ test('removes a word from practice and restores its scheduled review by editing 
 });
 
 for (const restoreBy of ['adding it', 'editing another word'] as const) {
-  test(`a spelling restored by ${restoreBy} keeps its attempt in an unfinished session`, async ({ page }) => {
+  test(`a spelling restored by ${restoreBy} keeps its attempt in an unfinished session`, async ({
+    page,
+  }) => {
     await page.clock.setFixedTime(new Date(practiceTime));
     await page.goto('/');
     await addWord(page, 'loose');

@@ -32,7 +32,11 @@ export function readPractice(database: IDBDatabase): Promise<SavedPractice> {
   });
 }
 
-export function savePractice(database: IDBDatabase, revision: number, practice: Practice): Promise<SavedPractice> {
+export function savePractice(
+  database: IDBDatabase,
+  revision: number,
+  practice: Practice
+): Promise<SavedPractice> {
   return new Promise((resolve, reject) => {
     const next = { revision: revision + 1, practice };
     const transaction = database.transaction(storeName, 'readwrite');
@@ -51,6 +55,7 @@ export function savePractice(database: IDBDatabase, revision: number, practice: 
     };
 
     transaction.oncomplete = () => resolve(next);
-    transaction.onabort = () => reject(changedInAnotherTab ? new PracticeChangedError() : transaction.error);
+    transaction.onabort = () =>
+      reject(changedInAnotherTab ? new PracticeChangedError() : transaction.error);
   });
 }

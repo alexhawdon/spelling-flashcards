@@ -33,7 +33,9 @@ async function clickRetryTwice(retry: Locator) {
   });
 }
 
-test('resumes an unfinished session and undoes a marked attempt and its next review', async ({ page }) => {
+test('resumes an unfinished session and undoes a marked attempt and its next review', async ({
+  page,
+}) => {
   await page.clock.setFixedTime(new Date(practiceTime));
   await page.goto('/');
   await addWord(page, 'because');
@@ -78,7 +80,10 @@ test('resumes an unfinished session and undoes a marked attempt and its next rev
 
   await page.reload();
   await expect(lastSession.getByText('1 of 2 correct')).toBeVisible();
-  await expect(page.getByRole('list', { name: 'Spellings' }).getByRole('strong')).toHaveText(['friend', 'because']);
+  await expect(page.getByRole('list', { name: 'Spellings' }).getByRole('strong')).toHaveText([
+    'friend',
+    'because',
+  ]);
   await page.getByRole('button', { name: 'Start session' }).click();
   await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
   await expect(page.getByText('1 of 2 correct')).toBeHidden();
@@ -94,7 +99,9 @@ test('resumes an unfinished session and undoes a marked attempt and its next rev
   await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
 });
 
-test('resumes the word-only reveal and returns to the prompt when tapped in landscape', async ({ page }) => {
+test('resumes the word-only reveal and returns to the prompt when tapped in landscape', async ({
+  page,
+}) => {
   await page.goto('/');
   await addWord(page, 'there', 'Put it over there.');
   await page.getByRole('button', { name: 'Start session' }).click();
@@ -105,13 +112,15 @@ test('resumes the word-only reveal and returns to the prompt when tapped in land
   await expect(page.getByText('Put it over there.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Correct', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Undo' })).toBeHidden();
-  const promptSize = await page.getByRole('heading', { name: 'there' })
-    .evaluate(heading => parseFloat(getComputedStyle(heading).fontSize));
+  const promptSize = await page
+    .getByRole('heading', { name: 'there' })
+    .evaluate((heading) => parseFloat(getComputedStyle(heading).fontSize));
   await page.getByRole('button', { name: 'Show', exact: true }).click();
   const revealedWord = page.getByRole('button', { name: 'there', exact: true });
   await expect(revealedWord).toBeVisible();
-  expect(await revealedWord.evaluate(button => parseFloat(getComputedStyle(button).fontSize)))
-    .toBeGreaterThan(promptSize);
+  expect(
+    await revealedWord.evaluate((button) => parseFloat(getComputedStyle(button).fontSize))
+  ).toBeGreaterThan(promptSize);
   await expect(page.getByRole('banner')).toBeHidden();
   await expect(page.getByRole('main')).toHaveText('there', { useInnerText: true });
 
@@ -131,7 +140,9 @@ test('resumes the word-only reveal and returns to the prompt when tapped in land
   await expect(page.getByRole('heading', { name: 'Last session' })).toBeHidden();
 });
 
-test('supports standalone display and offers session fullscreen where available', async ({ page }) => {
+test('supports standalone display and offers session fullscreen where available', async ({
+  page,
+}) => {
   await page.goto('/');
   const manifestUrl = await page.locator('link[rel="manifest"]').getAttribute('href');
   expect(manifestUrl).toBeTruthy();
@@ -143,7 +154,7 @@ test('supports standalone display and offers session fullscreen where available'
   await page.getByRole('button', { name: 'Start session' }).click();
   await expect(page.getByRole('heading', { name: 'maple' })).toBeVisible();
   const fullscreen = page.getByRole('button', { name: 'Full screen', exact: true });
-  if (!await page.evaluate(() => document.fullscreenEnabled)) {
+  if (!(await page.evaluate(() => document.fullscreenEnabled))) {
     await expect(fullscreen).toBeHidden();
     return;
   }
@@ -159,7 +170,9 @@ test('supports standalone display and offers session fullscreen where available'
   await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
 });
 
-test('resumes with a new word and leaves a marked word out even when due again', async ({ page }) => {
+test('resumes with a new word and leaves a marked word out even when due again', async ({
+  page,
+}) => {
   await page.clock.setFixedTime(new Date(practiceTime));
   await page.goto('/');
   await addWord(page, 'because');
@@ -186,7 +199,9 @@ test('resumes with a new word and leaves a marked word out even when due again',
   await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
 });
 
-test('practises one recent word then two older words and keeps that order after resuming', async ({ page }) => {
+test('practises one recent word then two older words and keeps that order after resuming', async ({
+  page,
+}) => {
   await page.clock.setFixedTime(new Date('2026-11-17T12:00:00'));
   await page.goto('/');
   for (const spelling of ['friend', 'because', 'would', 'could', 'should']) {
@@ -220,7 +235,9 @@ test('practises one recent word then two older words and keeps that order after 
   await expect(page.getByText('7 of 7 correct')).toBeVisible();
 });
 
-test('the rolling seven-day window excludes its boundary and practice continues with recent words', async ({ page }) => {
+test('the rolling seven-day window excludes its boundary and practice continues with recent words', async ({
+  page,
+}) => {
   await page.clock.setFixedTime(new Date('2026-11-18T12:00:00.000Z'));
   await page.goto('/');
   await addWord(page, 'because');
@@ -236,7 +253,9 @@ test('the rolling seven-day window excludes its boundary and practice continues 
 });
 
 for (const restoreBy of ['adding it', 'editing another word'] as const) {
-  test(`a word restored by ${restoreBy} gets recent priority when its review is due`, async ({ page }) => {
+  test(`a word restored by ${restoreBy} gets recent priority when its review is due`, async ({
+    page,
+  }) => {
     await page.clock.setFixedTime(new Date('2026-11-17T12:00:00'));
     await page.goto('/');
     await addWord(page, 'through');
@@ -280,7 +299,9 @@ for (const restoreBy of ['adding it', 'editing another word'] as const) {
   });
 }
 
-test('requires a trimmed spelling and distinguishes capitalisation and accents', async ({ page }) => {
+test('requires a trimmed spelling and distinguishes capitalisation and accents', async ({
+  page,
+}) => {
   await page.goto('/');
   const spelling = page.getByRole('textbox', { name: 'Spelling', exact: true });
   await spelling.fill('   ');
@@ -294,7 +315,11 @@ test('requires a trimmed spelling and distinguishes capitalisation and accents',
 
   await addWord(page, 'café');
   await addWord(page, 'Cafe');
-  await expect(page.getByRole('list', { name: 'Spellings' }).getByRole('strong')).toHaveText(['Cafe', 'café', 'Café']);
+  await expect(page.getByRole('list', { name: 'Spellings' }).getByRole('strong')).toHaveText([
+    'Cafe',
+    'café',
+    'Café',
+  ]);
 });
 
 test('re-marking an undone review attempt uses the earlier FSRS state', async ({ page }) => {
@@ -305,7 +330,9 @@ test('re-marking an undone review attempt uses the earlier FSRS state', async ({
   await markWord(page, 'Correct');
   await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
   await page.getByRole('button', { name: 'Finish session' }).click();
-  await expect(page.getByRole('region', { name: 'Last session' }).getByText('1 of 1 correct')).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Last session' }).getByText('1 of 1 correct')
+  ).toBeVisible();
 
   await page.clock.setFixedTime(new Date('2026-11-25T12:10:00'));
   await page.getByRole('button', { name: 'Start session' }).click();
@@ -324,7 +351,9 @@ test('re-marking an undone review attempt uses the earlier FSRS state', async ({
   await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
 });
 
-test('an aborted mark or undo keeps the previous attempt and review state together', async ({ page }) => {
+test('an aborted mark or undo keeps the previous attempt and review state together', async ({
+  page,
+}) => {
   await page.clock.setFixedTime(new Date(practiceTime));
   await page.goto('/');
   await addWord(page, 'through');
@@ -363,7 +392,9 @@ test('an aborted mark or undo keeps the previous attempt and review state togeth
   await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible();
 });
 
-test('retries a failed mark and restores just one attempt and review after reload', async ({ page }) => {
+test('retries a failed mark and restores just one attempt and review after reload', async ({
+  page,
+}) => {
   await page.clock.setFixedTime(new Date(practiceTime));
   await page.goto('/');
   await addWord(page, 'through');
@@ -440,7 +471,9 @@ for (const [otherWord, scenario] of [
   });
 }
 
-test('retries a failed undo and restores the previous attempt state and review schedule', async ({ page }) => {
+test('retries a failed undo and restores the previous attempt state and review schedule', async ({
+  page,
+}) => {
   await page.clock.setFixedTime(new Date(practiceTime));
   await page.goto('/');
   await addWord(page, 'through');
@@ -522,12 +555,18 @@ test('retry preserves an attempt saved in another tab', async ({ page, context }
   await expect(otherTab.getByText('1 of 1 correct')).toBeVisible();
 
   await retry.click();
-  await expect(page.getByRole('alert').getByText('Practice changed in another tab. Reload this page to continue.')).toBeVisible();
+  await expect(
+    page
+      .getByRole('alert')
+      .getByText('Practice changed in another tab. Reload this page to continue.')
+  ).toBeVisible();
   await expect(word).toBeVisible();
   await expect(retry).toBeHidden();
   await page.reload();
   await page.getByRole('button', { name: 'Resume session' }).click();
   await expect(page.getByText('1 of 1 correct')).toBeVisible();
-  await expect(page.getByText(/^Next review/).locator('time'))
-    .toHaveAttribute('datetime', new Date('2026-11-25T12:10:00').toISOString());
+  await expect(page.getByText(/^Next review/).locator('time')).toHaveAttribute(
+    'datetime',
+    new Date('2026-11-25T12:10:00').toISOString()
+  );
 });

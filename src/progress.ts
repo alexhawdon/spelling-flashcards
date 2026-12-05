@@ -8,7 +8,7 @@ interface ReviewWeek {
 
 function startOfWeek(date: Date): Date {
   const monday = new Date(date);
-  monday.setDate(date.getDate() - (date.getDay() + 6) % 7);
+  monday.setDate(date.getDate() - ((date.getDay() + 6) % 7));
   monday.setHours(0, 0, 0, 0);
   return monday;
 }
@@ -16,7 +16,7 @@ function startOfWeek(date: Date): Date {
 export function weeklyReviewAccuracy(practice: Practice, now: Date) {
   const seenSpellings = new Set<string>();
   const weeks = new Map<number, ReviewWeek>();
-  const attempts = practice.completedSessions.flatMap(session => session.attempts);
+  const attempts = practice.completedSessions.flatMap((session) => session.attempts);
   if (practice.session) attempts.push(...practice.session.attempts);
 
   for (const { spelling, correct, markedAt } of attempts) {
@@ -36,5 +36,5 @@ export function weeklyReviewAccuracy(practice: Practice, now: Date) {
   const currentWeek = startOfWeek(now).getTime();
   return [...weeks.values()]
     .sort((first, second) => second.start.getTime() - first.start.getTime())
-    .map(week => ({ ...week, isCurrentWeek: week.start.getTime() === currentWeek }));
+    .map((week) => ({ ...week, isCurrentWeek: week.start.getTime() === currentWeek }));
 }
