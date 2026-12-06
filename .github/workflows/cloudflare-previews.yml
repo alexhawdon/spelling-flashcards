@@ -15,10 +15,15 @@ on:
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   resolve:
     name: Find checked PR build
     if: >-
+      github.ref == 'refs/heads/main' &&
       github.event_name == 'workflow_run' &&
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'success' &&
@@ -36,6 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -47,7 +53,7 @@ jobs:
 
   preview:
     name: Publish private preview
-    if: needs.resolve.outputs.number != ''
+    if: github.ref == 'refs/heads/main' && needs.resolve.outputs.number != ''
     needs: resolve
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -63,9 +69,10 @@ jobs:
       PR_NUMBER: ${{ needs.resolve.outputs.number }}
       REVISION: ${{ needs.resolve.outputs.revision }}
     steps:
-      # workflow_run checks out main. The PR contributes only the downloaded static files.
+      # Both jobs use the trusted main revision of this workflow.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -100,18 +107,24 @@ jobs:
           : "${CLOUDFLARE_API_TOKEN:?Complete the preview bootstrap first}"
           worker=$(node --input-type=module -e 'import { previewWorkerName } from "./cloudflare.config.ts"; console.log(previewWorkerName)')
           name="pr-$PR_NUMBER"
-          preview=$(npm exec --no -- cf previews deploy "$RUNNER_TEMP/preview-site" --preview-name "$name" --quiet)
+          record=$(mktemp)
+          WRANGLER_OUTPUT_FILE_PATH="$record" npm exec --no -- cf previews deploy "$RUNNER_TEMP/preview-site" --preview-name "$name" --quiet
+          preview=$(jq -sec --arg worker "$worker" --arg name "$name" '
+            map(select(.type == "preview" and .worker_name == $worker and .preview_name == $name)) | last // empty
+          ' "$record")
           url=$(jq -er --arg prefix "$name-$worker." '
-            select(.preview_name == $preview_name) |
             .preview_urls[] | select(type == "string") |
             sub("^https://"; "") |
             select(startswith($prefix) and test("^[a-z0-9-]+\\.[a-z0-9-]+\\.workers\\.dev$")) |
             "https://" + .
-          ' --arg preview_name "$name" <<< "$preview")
-          deployment=$(jq -er '.deployment_id | select(length > 0)' <<< "$preview")
+          ' <<< "$preview")
+          deployment=$(jq -er '.deployment_id | strings | select(length > 0)' <<< "$preview")
           echo "url=$url" >> "$GITHUB_OUTPUT"
-          printf 'Published Git commit %s in Cloudflare Preview deployment %s.\n' "$REVISION" "$deployment" >> "$GITHUB_STEP_SUMMARY"
-          jq -r '.deployment_urls[]' <<< "$preview" >> "$GITHUB_STEP_SUMMARY"
+          {
+            printf 'Published Git commit `%s` in Cloudflare Preview deployment `%s`.\n\n' "$REVISION" "$deployment"
+            printf 'Stable URL: %s\n\n' "$url"
+            jq -r '.deployment_urls[] | "- " + .' <<< "$preview"
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Update the PR’s preview comment
         if: steps.publish.outputs.url != ''
         env:
@@ -153,6 +166,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
