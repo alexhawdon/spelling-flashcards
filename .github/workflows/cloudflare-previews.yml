@@ -6,6 +6,8 @@ on:
     types: [completed]
   pull_request_target:
     types: [closed]
+  schedule:
+    - cron: '23 * * * *'
   workflow_dispatch:
     inputs:
       pr:
@@ -107,23 +109,23 @@ jobs:
           : "${CLOUDFLARE_API_TOKEN:?Complete the preview bootstrap first}"
           worker=$(node --input-type=module -e 'import { previewWorkerName } from "./cloudflare.config.ts"; console.log(previewWorkerName)')
           name="pr-$PR_NUMBER"
-          record=$(mktemp)
-          WRANGLER_OUTPUT_FILE_PATH="$record" npm exec --no -- cf previews deploy "$RUNNER_TEMP/preview-site" --preview-name "$name" --quiet
-          preview=$(jq -sec --arg worker "$worker" --arg name "$name" '
+          deployment_records_file=$(mktemp)
+          WRANGLER_OUTPUT_FILE_PATH="$deployment_records_file" npm exec --no -- cf previews deploy "$RUNNER_TEMP/preview-site" --preview-name "$name" --quiet
+          preview_record=$(jq -sec --arg worker "$worker" --arg name "$name" '
             map(select(.type == "preview" and .worker_name == $worker and .preview_name == $name)) | last // empty
-          ' "$record")
+          ' "$deployment_records_file")
           url=$(jq -er --arg prefix "$name-$worker." '
             .preview_urls[] | select(type == "string") |
             sub("^https://"; "") |
             select(startswith($prefix) and test("^[a-z0-9-]+\\.[a-z0-9-]+\\.workers\\.dev$")) |
             "https://" + .
-          ' <<< "$preview")
-          deployment=$(jq -er '.deployment_id | strings | select(length > 0)' <<< "$preview")
+          ' <<< "$preview_record")
+          deployment=$(jq -er '.deployment_id | strings | select(length > 0)' <<< "$preview_record")
           echo "url=$url" >> "$GITHUB_OUTPUT"
           {
             printf 'Published Git commit `%s` in Cloudflare Preview deployment `%s`.\n\n' "$REVISION" "$deployment"
             printf 'Stable URL: %s\n\n' "$url"
-            jq -r '.deployment_urls[] | "- " + .' <<< "$preview"
+            jq -r '.deployment_urls[] | "- " + .' <<< "$preview_record"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Update the PR’s preview comment
         if: steps.publish.outputs.url != ''
@@ -144,11 +146,69 @@ jobs:
             gh api --method POST "$endpoint/$PR_NUMBER/comments" -f body="$body" --silent
           fi
 
+  find-closed:
+    name: Find Previews for closed PRs
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: cloudflare-preview
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      numbers: ${{ steps.targets.outputs.numbers }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .tool-versions
+      - run: npm ci --ignore-scripts
+      - name: List named PR Previews
+        id: previews
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          : "${CLOUDFLARE_ACCOUNT_ID:?Set the Cloudflare account ID}"
+          : "${CLOUDFLARE_API_TOKEN:?Complete the preview bootstrap first}"
+          worker=$(node --input-type=module -e 'import { previewWorkerName } from "./cloudflare.config.ts"; console.log(previewWorkerName)')
+          # A Worker on the Free plan holds at most 100 Previews.
+          response=$(curl --fail-with-body --silent --show-error --retry 3 --max-time 30 \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/workers/$worker/previews?per_page=100")
+          numbers=$(jq -ec 'select(.success and (.result | length) == .result_info.total_count) |
+            [.result[].name | capture("^pr-(?<number>[1-9][0-9]*)$").number]' <<< "$response")
+          echo "numbers=$numbers" >> "$GITHUB_OUTPUT"
+      - name: Find closed PRs
+        id: targets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBERS: ${{ steps.previews.outputs.numbers }}
+        run: |
+          numbers=$(jq -r '.[]' <<< "$PR_NUMBERS")
+          closed=()
+          if [[ -n "$numbers" ]]; then
+            while IFS= read -r number; do
+              state=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq .state)
+              if [[ "$state" == closed ]]; then
+                closed+=("$number")
+              fi
+            done <<< "$numbers"
+          fi
+          closed_numbers=$(jq -cn '$ARGS.positional' --args "${closed[@]}")
+          echo "numbers=$closed_numbers" >> "$GITHUB_OUTPUT"
+
   cleanup:
     name: Retire private preview
+    needs: find-closed
     if: >-
+      !cancelled() &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
+        (needs.find-closed.result == 'success' && needs.find-closed.outputs.numbers != '[]') ||
         (github.event_name == 'pull_request_target' &&
          github.event.pull_request.head.repo.id == github.event.repository.id &&
          github.event.pull_request.user.login != 'dependabot[bot]'))
@@ -158,11 +218,15 @@ jobs:
       contents: read
       pull-requests: read
     environment: cloudflare-preview
+    strategy:
+      fail-fast: false
+      matrix:
+        number: ${{ fromJSON(needs.find-closed.outputs.numbers || format('[{0}]', github.event.pull_request.number || inputs.pr)) }}
     concurrency:
-      group: cloudflare-preview-pr-${{ github.event.pull_request.number || inputs.pr }}
+      group: cloudflare-preview-pr-${{ matrix.number }}
       queue: max
     env:
-      PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+      PR_NUMBER: ${{ matrix.number }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
