@@ -26,6 +26,20 @@ Spelling Flashcards uses Workers Static Assets and Cloudflare Access on the Free
    npm exec --no -- cf previews delete access-check --worker spelling-flashcards-preview
    ```
 
+## Publish the first checked build
+
+After the production placeholder passes its Access checks, you can publish production manually while the deployment workflow awaits review. Choose a reviewed CI run with successful **Project checks** and **Browser tests**. Use the full Git SHA from its `vite-dist-<sha>` artifact name, which identifies the checked build. From the repository root, fill in the run ID and SHA.
+
+```sh
+run_id='CI run ID'
+revision='full SHA from the artifact name'
+site=$(mktemp -d)
+gh run download "$run_id" --name "vite-dist-$revision" --dir "$site"
+npm exec --no -- cf deploy "$site" --tag "$revision"
+```
+
+Record the Git SHA and the Cloudflare version printed by the CLI, then verify the active deployment and repeat the Access checks against the app and a real static asset.
+
 ## Connect GitHub Actions
 
 1. Add the **repository variable** `CLOUDFLARE_ACCOUNT_ID` in **Settings → Secrets and variables → Actions**. Create two environments named `cloudflare-production` and `cloudflare-preview`. For each, choose **Selected branches and tags**, add the branch `main`, and leave tags unselected. [GitHub deployment environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)

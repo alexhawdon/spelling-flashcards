@@ -119,6 +119,10 @@ jobs:
         run: |
           : "${CLOUDFLARE_ACCOUNT_ID:?Set the Cloudflare account ID}"
           : "${CLOUDFLARE_API_TOKEN:?Complete the production bootstrap first}"
-          deployment=$(npm exec --no -- cf deploy ./dist --tag "$GITHUB_SHA" --quiet)
-          version=$(jq -er 'select(.worker_name == "spelling-flashcards") | .version_id | select(length > 0)' <<< "$deployment")
+          deployment_record=$(mktemp)
+          WRANGLER_OUTPUT_FILE_PATH="$deployment_record" npm exec --no -- cf deploy ./dist --tag "$GITHUB_SHA" --quiet
+          version=$(jq -ser '
+            map(select(.type == "deploy" and .worker_name == "spelling-flashcards"))
+            | last | .version_id | strings | select(length > 0)
+          ' "$deployment_record")
           printf 'Published Git commit %s as Cloudflare version %s.\n' "$GITHUB_SHA" "$version" >> "$GITHUB_STEP_SUMMARY"
