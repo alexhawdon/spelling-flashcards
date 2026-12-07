@@ -39,7 +39,18 @@ const pr = {
   base: { repo: repository, ref: 'main' },
   merge_commit_sha: merge,
 };
-const artifact = { id: 40, name: `vite-dist-${merge}`, expired: false };
+const artifact = {
+  id: 40,
+  name: `vite-dist-${merge}`,
+  expired: false,
+  workflow_run: {
+    id: run.id,
+    repository_id: repository.id,
+    head_repository_id: repository.id,
+    head_branch: run.head_branch,
+    head_sha: head,
+  },
+};
 
 async function gate(
   t,
@@ -95,6 +106,11 @@ test('resolves the exact artifact and merge revision from a successful same-repo
     revision: merge,
     artifact_id: '40',
   });
+});
+
+test('an artifact associated with another CI run cannot be published', async (t) => {
+  const site = { ...artifact, workflow_run: { ...artifact.workflow_run, id: 21 } };
+  await assert.rejects(gate(t, ['resolve'], { site }), /Expected one build artifact/);
 });
 
 test('recognises the checked merge after GitHub refreshes the synthetic merge ref', async (t) => {

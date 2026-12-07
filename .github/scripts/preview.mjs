@@ -109,7 +109,16 @@ async function candidate() {
   const pages = await api(`actions/runs/${run.id}/artifacts`, '--paginate', '--slurp');
   const artifacts = pages
     .flatMap((page) => page.artifacts)
-    .filter((artifact) => !artifact.expired && artifactPattern.test(artifact.name));
+    .filter(
+      ({ expired, name, workflow_run: source }) =>
+        !expired &&
+        artifactPattern.test(name) &&
+        source?.id === run.id &&
+        source.repository_id === repository.id &&
+        source.head_repository_id === repository.id &&
+        source.head_branch === run.head_branch &&
+        source.head_sha === run.head_sha
+    );
   if (artifacts.length !== 1) {
     throw new Error(`Expected one build artifact for CI run ${run.id}, found ${artifacts.length}`);
   }
