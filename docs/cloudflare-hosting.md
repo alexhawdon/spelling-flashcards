@@ -56,7 +56,7 @@ Record the Git SHA and the Cloudflare version printed by the CLI, then verify th
 
 ## Retry cleanup or recover a release
 
-The hourly run catches closed PRs whose close event missed cleanup, including PRs retargeted away from `main`. To retry a specific cleanup immediately, open **Actions → Cloudflare previews → Run workflow**, select `main`, and enter the closed PR number. The job checks current PR state and deletes only `pr-<number>` and its deployments. An already absent Preview is a successful retry. Check the saved stable and deployment URLs and confirm another PR's preview still works.
+The daily run at 03:23 UTC catches closed PRs whose close event missed cleanup, including PRs retargeted away from `main`. To retry a specific cleanup immediately, open **Actions → Cloudflare previews → Run workflow**, select `main`, and enter the closed PR number. The job checks current PR state and deletes only `pr-<number>` and its deployments. An already absent Preview is a successful retry. Check the saved stable and deployment URLs and confirm another PR's preview still works.
 
 If preview publish fails after Cloudflare creates a deployment, check the named Preview under **Workers & Pages → spelling-flashcards-preview** and fix the workflow error. For an open PR, rerun CI for its current head to republish and update the comment. For a closed PR, run cleanup from `main`.
 

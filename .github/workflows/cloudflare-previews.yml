@@ -7,7 +7,7 @@ on:
   pull_request_target:
     types: [closed]
   schedule:
-    - cron: '23 * * * *'
+    - cron: '23 3 * * *'
   workflow_dispatch:
     inputs:
       pr:
