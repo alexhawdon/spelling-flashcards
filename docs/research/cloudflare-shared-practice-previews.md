@@ -1,6 +1,6 @@
 # Isolating shared practice in Cloudflare PR previews
 
-Research for [issue #36](https://github.com/alexhawdon/spelling-flashcards/issues/36), checked on 7 December 2026 against Cloudflare documentation, the installed `cf@1.0.0-rc.6`, and the repository's hosting workflow on `main`. The app currently saves practice in IndexedDB. The proposed Preview would let two separately authenticated parents use the same synthetic Word list, review schedule, Attempts and unfinished Session. Each PR and production would use independent cloud storage. [Practice glossary](../../GLOSSARY.md), [IndexedDB decision](../adr/0001-store-practice-in-indexeddb.md), [hosting runbook](../cloudflare-hosting.md).
+Research for [Find how to isolate shared storage in PR previews](https://github.com/alexhawdon/spelling-flashcards/issues/36), checked on 7 December 2026 against Cloudflare documentation, the installed `cf@1.0.0-rc.6`, and the repository's hosting workflow on `main`. The app currently saves practice in IndexedDB. The proposed Preview would let two separately authenticated parents use the same synthetic Word list, review schedule, Attempts and unfinished Session. Each PR and production would use independent cloud storage. [Practice glossary](../../GLOSSARY.md), [IndexedDB decision](../adr/0001-store-practice-in-indexeddb.md), [hosting runbook](../cloudflare-hosting.md).
 
 ## Storage and lifecycle
 
