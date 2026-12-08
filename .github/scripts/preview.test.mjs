@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
+import { validateBuildOutput } from './validate-build.mjs';
 
 const execute = promisify(execFile);
 
@@ -41,7 +42,7 @@ const pr = {
 };
 const artifact = {
   id: 40,
-  name: `vite-dist-${merge}`,
+  name: `worker-preview-${merge}`,
   expired: false,
   workflow_run: {
     id: run.id,
@@ -113,6 +114,15 @@ test('an artifact associated with another CI run cannot be published', async (t)
   await assert.rejects(gate(t, ['resolve'], { site }), /Expected one build artifact/);
 });
 
+test('production and old static artifacts cannot be published as a shared preview', async (t) => {
+  for (const name of [`worker-production-${merge}`, `vite-dist-${merge}`]) {
+    await assert.rejects(
+      gate(t, ['resolve'], { site: { ...artifact, name } }),
+      /Expected one build artifact/
+    );
+  }
+});
+
 test('recognises the checked merge after GitHub refreshes the synthetic merge ref', async (t) => {
   const pull = { ...pr, merge_commit_sha: previous };
   assert.deepEqual(await gate(t, ['verify', '30', merge], { pull }), { publish: 'true' });
@@ -159,4 +169,93 @@ test('a fork run is ineligible for preview hosting', async (t) => {
 test('a maintainer rerun of Dependabot CI remains ineligible for preview hosting', async (t) => {
   const pull = { ...pr, user: { login: 'dependabot[bot]' } };
   assert.deepEqual(await gate(t, ['resolve'], { pull }), {});
+});
+
+const buildTarget = {
+  mode: 'shared-preview',
+  preview: true,
+  worker: 'spelling-flashcards-preview',
+  issuer: 'https://example.cloudflareaccess.com',
+  audience: 'a'.repeat(64),
+};
+
+function workerOutput(t, change = () => {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'spelling-build-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const output = join(dir, '.cloudflare', 'output', 'v1');
+  const worker = join(output, 'workers', 'default');
+  mkdirSync(join(worker, 'assets', 'assets'), { recursive: true });
+  mkdirSync(join(worker, 'bundle'));
+  writeFileSync(join(worker, 'assets', 'index.html'), '<!doctype html>');
+  writeFileSync(join(worker, 'assets', 'manifest.webmanifest'), '{}');
+  writeFileSync(join(worker, 'assets', 'assets', 'index-example.js'), '');
+  writeFileSync(join(worker, 'bundle', 'index.js'), 'export default {};');
+  const root = {
+    producer: { name: '@cloudflare/vite-plugin', version: '2.0.0-rc.5' },
+    buildContext: { isPreview: true, mode: 'shared-preview' },
+  };
+  const config = {
+    name: 'spelling-flashcards-preview',
+    compatibilityDate: '2026-12-05',
+    compatibilityFlags: ['enable_ctx_exports'],
+    workersDev: false,
+    previewUrls: true,
+    assets: { runWorkerFirst: ['/api/*'] },
+    env: {
+      ACCESS_ISSUER: { type: 'text', value: buildTarget.issuer },
+      ACCESS_AUDIENCE: { type: 'text', value: buildTarget.audience },
+    },
+    exports: { SharedPractice: { type: 'durable-object', storage: 'sqlite' } },
+    manifest: { type: 'partial', mainModule: 'index.js', modules: {} },
+  };
+  change({ root, config, dir, output, worker });
+  writeFileSync(join(output, 'config.json'), JSON.stringify(root));
+  writeFileSync(join(worker, 'worker.config.json'), JSON.stringify(config));
+  return dir;
+}
+
+test('accepts a portable, isolated Preview Build Output', async (t) => {
+  await validateBuildOutput(workerOutput(t), buildTarget);
+});
+
+test('rejects worker output for a different target, mode, account or Access audience', async (t) => {
+  const deviations = [
+    ({ config }) => (config.name = 'spelling-flashcards'),
+    ({ root }) => (root.buildContext.isPreview = false),
+    ({ root }) => (root.buildContext.mode = 'development'),
+    ({ root }) => (root.settings = { accountId: 'another-account' }),
+    ({ config }) => (config.env.ACCESS_AUDIENCE.value = 'b'.repeat(64)),
+    ({ config }) => (config.access = { dev: { aud: buildTarget.audience } }),
+  ];
+  for (const change of deviations) {
+    await assert.rejects(validateBuildOutput(workerOutput(t, change), buildTarget));
+  }
+});
+
+test('rejects changed routing, bindings and class metadata', async (t) => {
+  const deviations = [
+    ({ config }) => (config.workersDev = true),
+    ({ config }) => (config.assets.runWorkerFirst = false),
+    ({ config }) => (config.domains = ['other.example.com']),
+    ({ config }) => (config.exports.SharedPractice.state = 'deleted'),
+    ({ config }) => (config.env.OTHER = { type: 'kv', id: 'production' }),
+  ];
+  for (const change of deviations) {
+    await assert.rejects(validateBuildOutput(workerOutput(t, change), buildTarget));
+  }
+});
+
+test('rejects paths that could change deployment inputs or leave the checked tree', async (t) => {
+  const deviations = [
+    ({ dir }) => writeFileSync(join(dir, '.env'), 'CLOUDFLARE_API_TOKEN=unexpected'),
+    ({ config }) => (config.manifest.mainModule = '../../index.js'),
+    ({ config }) => (config.manifest.modules['../../outside.js'] = { type: 'esm' }),
+    ({ output }) => mkdirSync(join(output, 'containers')),
+    ({ worker }) =>
+      symlinkSync(join(worker, 'assets', 'index.html'), join(worker, 'bundle', 'other.js')),
+    ({ worker }) => writeFileSync(join(worker, 'assets', '_redirects'), '/api/* / 200'),
+  ];
+  for (const change of deviations) {
+    await assert.rejects(validateBuildOutput(workerOutput(t, change), buildTarget));
+  }
 });
