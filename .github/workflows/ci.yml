@@ -121,6 +121,66 @@ jobs:
           path: test-results/
           retention-days: 7
 
+  rehearsal:
+    name: Build and check disposable rehearsal
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      github.head_ref == 'integration/shared-practice-41' &&
+      vars.SHARED_PRACTICE_REHEARSAL_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CF_SEND_TELEMETRY: 'false'
+      ACCESS_ISSUER: ${{ vars.CLOUDFLARE_ACCESS_ISSUER }}
+      ACCESS_AUDIENCE: ${{ vars.CLOUDFLARE_REHEARSAL_ACCESS_AUDIENCE }}
+      PREVIEW_AUDIENCE: ${{ vars.CLOUDFLARE_PREVIEW_ACCESS_AUDIENCE }}
+      PRODUCTION_AUDIENCE: ${{ vars.CLOUDFLARE_PRODUCTION_ACCESS_AUDIENCE }}
+      CHECKPOINT_AUDIENCE: ${{ vars.CLOUDFLARE_REHEARSAL_CHECKPOINT_AUDIENCE }}
+      CHECKPOINT_CLIENT_ID: ${{ vars.CLOUDFLARE_REHEARSAL_CHECKPOINT_CLIENT_ID }}
+      CHECKPOINT_KV_ID: ${{ vars.CLOUDFLARE_REHEARSAL_CHECKPOINT_KV_ID }}
+      PRODUCTION_CHECKPOINT_AUDIENCE: ${{ vars.CLOUDFLARE_PRODUCTION_CHECKPOINT_AUDIENCE }}
+      PRODUCTION_CHECKPOINT_CLIENT_ID: ${{ vars.CLOUDFLARE_PRODUCTION_CHECKPOINT_CLIENT_ID }}
+      PRODUCTION_CHECKPOINT_KV_ID: ${{ vars.CLOUDFLARE_PRODUCTION_CHECKPOINT_KV_ID }}
+      PRODUCTION_CHECKPOINT_UNPROVISIONED: ${{ vars.CLOUDFLARE_PRODUCTION_CHECKPOINT_UNPROVISIONED }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .tool-versions
+          cache: npm
+      - run: npm ci
+      - run: npm exec --no -- playwright install --with-deps chromium webkit
+      - name: Build and validate the paused bootstrap
+        run: |
+          npm exec --no -- cf build --mode shared-rehearsal-bootstrap
+          node .github/scripts/validate-build.mjs . rehearsal-bootstrap workspace
+          npm exec --no -- cf deploy --prebuilt --mode shared-rehearsal-bootstrap --no-provision --dry-run
+      - name: Save checked rehearsal bootstrap
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: worker-rehearsal-bootstrap-${{ github.sha }}-${{ github.run_attempt }}
+          path: .cloudflare/output/v1/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+      - name: Build and validate the rehearsal Worker
+        run: |
+          npm exec --no -- cf build --mode shared-rehearsal
+          node .github/scripts/validate-build.mjs . rehearsal workspace
+          npm exec --no -- cf deploy --prebuilt --mode shared-rehearsal --no-provision --dry-run
+      - run: npm run test:shared -- --reporter=github --trace=retain-on-failure
+      - name: Save checked rehearsal Worker and assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: worker-rehearsal-${{ github.sha }}-${{ github.run_attempt }}
+          path: .cloudflare/output/v1/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
   production:
     name: Publish production
     if: >-
