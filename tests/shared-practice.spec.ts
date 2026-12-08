@@ -947,8 +947,8 @@ test('restore invalidates a pending retry even if the accepted action is present
     };
     await worker.close();
 
-    // Local workerd does not implement hosted PITR. The stored practice represents
-    // the reopened snapshot and KV represents the provider's acknowledged schedule.
+    // The stored practice represents the reopened snapshot. Use a return bookmark
+    // before the local bookmark because workerd does not implement hosted PITR.
     const databases = await readdir(join(storagePath, 'do'), { recursive: true });
     const objectId = databases.join('\n').match(/([a-f0-9]{64})\.sqlite(\n|$)/)?.[1];
     expect(objectId).toBeDefined();
@@ -963,7 +963,7 @@ test('restore invalidates a pending retry even if the accepted action is present
         data: { operation, objectId, activeVersion, activeSha, ...details },
       });
     await worker.seedRecoveryRecord(`recovery:${runId}:return`, {
-      bookmark: 'hosted-return-bookmark',
+      bookmark: '00000000-00000000-00000000-00000000000000000000000000000000',
       runId,
       objectId,
       activeVersion,
