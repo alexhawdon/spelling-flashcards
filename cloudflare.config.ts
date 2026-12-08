@@ -1,17 +1,33 @@
-import { defineConfig } from 'cf/config';
+import { bindings, defineConfig, exports } from 'cf/config';
 
 export const previewWorkerName = 'spelling-flashcards-preview';
 
 export default defineConfig(({ isPreview, mode }) => {
   const bootstrap = mode === 'bootstrap' || mode === 'bootstrap-preview';
-  const previewWorker = isPreview || mode === 'bootstrap-preview';
+  const previewWorker = isPreview || mode === 'bootstrap-preview' || mode === 'shared-preview';
+  const worker = {
+    name: previewWorker ? previewWorkerName : 'spelling-flashcards',
+    compatibilityDate: '2026-12-05',
+    workersDev: !bootstrap && !previewWorker,
+    previewUrls: !bootstrap && previewWorker,
+  };
+
+  if (mode !== 'shared-preview' && mode !== 'shared-production') return { worker };
 
   return {
     worker: {
-      name: previewWorker ? previewWorkerName : 'spelling-flashcards',
-      compatibilityDate: '2026-12-05',
-      workersDev: !bootstrap && !previewWorker,
-      previewUrls: !bootstrap && previewWorker,
+      ...worker,
+      compatibilityDate: '2026-11-30',
+      entrypoint: './worker/index.ts',
+      compatibilityFlags: ['enable_ctx_exports'],
+      assets: { runWorkerFirst: ['/api/*'] },
+      exports: { SharedPractice: exports.durableObject({ storage: 'sqlite' }) },
+      env: {
+        ACCESS_ISSUER: bindings.text(
+          process.env.ACCESS_ISSUER ?? 'https://spelling-local.cloudflareaccess.com'
+        ),
+        ACCESS_AUDIENCE: bindings.text(process.env.ACCESS_AUDIENCE ?? 'local-spelling-practice'),
+      },
     },
   };
 });

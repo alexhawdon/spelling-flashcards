@@ -1,6 +1,6 @@
 # Spelling Flashcards
 
-A parent adds words, prompts a child to spell them, marks each attempt, and tracks progress. The app saves practice in IndexedDB for the current browser and site address.
+A parent adds words, prompts a child to spell them, marks each attempt, and tracks progress. The production app saves practice in IndexedDB for the current browser and site address. The shared practice preview saves Words and Prompt sentences in a SQLite-backed Durable Object.
 
 ## Setup
 
@@ -13,7 +13,7 @@ asdf plugin add nodejs https://github.com/asdf-vm/asdf-nodejs.git
 
 `./bin/setup` installs the Node.js version from `.tool-versions`, installs dependencies from the npm lockfile, and downloads the Playwright browsers. Run it again after a Node.js or Playwright version update. If Playwright reports missing system libraries on Linux or WSL, install them with `npm exec --no -- playwright install-deps chromium webkit`. That command may ask for `sudo`.
 
-Run `npm run dev` and open the local URL that Vite prints. For testing on a phone over Wi-Fi with Windows and WSL, see the [phone preview guide](.agents/skills/dev-server/SKILL.md).
+Run `npm run dev` and open the local URL that Vite prints. Run `npm run dev:shared` for the shared Word list preview with a local test identity and persistent local storage. For testing on a phone over Wi-Fi with Windows and WSL, see the [phone preview guide](.agents/skills/dev-server/SKILL.md).
 
 ## Development
 
@@ -23,9 +23,13 @@ Run `npm run dev` and open the local URL that Vite prints. For testing on a phon
 | `npm run format` | Format the TypeScript, CSS, and JSON files covered by Biome. |
 | `npm run check` | Check formatting, lint, type-check, and build the static app in `dist/`. |
 | `npm test` | Run the Playwright suite in Chromium and WebKit with mobile emulation. |
+| `npm run build:shared-preview` | Build the shared Worker and assets in `.cloudflare/output/v1/`. |
+| `npm run test:shared` | Run the browser checks against the shared preview build and disposable local storage. Build the preview first. |
 | `npm run test:hosting` | Check which GitHub CI builds qualify for Cloudflare previews. |
 | `npm test -- tests/practice.spec.ts --project='Mobile Safari'` | Run one test file in one browser project. |
 | `npm test -- --ui` | Explore and rerun tests in the Playwright UI. |
+
+The local shared preview and its browser tests use synthetic assertions signed by a key generated at startup. A hosted build takes `ACCESS_ISSUER` and `ACCESS_AUDIENCE` from the intended Cloudflare Access application.
 
 ### Pre-commit checks
 

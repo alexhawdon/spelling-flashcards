@@ -17,6 +17,17 @@ import {
   type SessionStartView,
 } from './practice';
 import { weeklyReviewAccuracy } from './progress';
+import {
+  PracticeForbidden,
+  SignInRequired,
+  readSharedWordList,
+  saveSharedWord,
+} from './shared-practice';
+import {
+  type AddWordAction,
+  type SharedWordList,
+  practiceFromWordList,
+} from './shared-practice-contract';
 import { openPracticeDatabase, PracticeChangedError, readPractice, savePractice } from './storage';
 import './style.css';
 
@@ -25,6 +36,8 @@ const header = find<HTMLElement>('.site-header', document);
 const navigation = find<HTMLElement>('#app-navigation', header);
 const historyDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium' });
 const reviewDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+
+declare const __SHARED_PRACTICE__: boolean;
 
 type View = SessionStartView | 'session';
 
@@ -162,11 +175,51 @@ function attemptResultText(attempts: { correct: boolean }[]) {
   return resultText(correctCount, attempts.length);
 }
 
-function renderWordList(practice: Practice, canPractice: boolean) {
+function renderSharedWordList(words: SharedWordList, focus?: string) {
+  mountView('#word-list-view');
+  renderWordList(practiceFromWordList(words), false, words);
+  if (focus) find<HTMLElement>(focus).focus();
+}
+
+async function addSharedWord(action: AddWordAction, showSpellingError: (message: string) => void) {
+  const retry = app.querySelector<HTMLButtonElement>('#retry-save');
+  retry?.remove();
+  showError('');
+  saving = true;
+  try {
+    const result = await saveSharedWord(action);
+    if (result.status === 'invalid') {
+      showSpellingError(result.message);
+    } else if (result.status === 'conflict') {
+      renderSharedWordList(result.view, '#spelling');
+      find<HTMLInputElement>('#spelling').value = action.spelling;
+      find<HTMLInputElement>('#prompt-sentence').value = action.promptSentence;
+      showError('Practice changed on another device. Review the Word list before saving again.');
+    } else {
+      renderSharedWordList(result.view, '#spelling');
+    }
+  } catch (error) {
+    if (error instanceof SignInRequired) {
+      showError('Sign in again to save shared practice.');
+    } else if (error instanceof PracticeForbidden) {
+      showError('Access to save shared practice was denied.');
+    } else {
+      showError('The Word save could not be confirmed.');
+      showRetry(null, () => {
+        if (!saving) void addSharedWord(action, showSpellingError);
+      });
+    }
+  } finally {
+    saving = false;
+  }
+}
+
+function renderWordList(practice: Practice, canPractice: boolean, shared?: SharedWordList) {
   const words = activeWords(practice).reverse();
   const practiceButton = find<HTMLButtonElement>('#practice-button');
   practiceButton.textContent = practice.session ? 'Resume session' : 'Start session';
   practiceButton.disabled = !canPractice;
+  practiceButton.hidden = Boolean(shared);
   practiceButton.addEventListener('click', openSession);
 
   const spelling = find<HTMLInputElement>('#spelling');
@@ -183,9 +236,26 @@ function renderWordList(practice: Practice, canPractice: boolean) {
     spelling.removeAttribute('aria-invalid');
   };
 
+  const showSpellingError = (message: string) => {
+    spellingError.textContent = message;
+    spelling.setAttribute('aria-invalid', 'true');
+    spelling.focus();
+  };
+
   find('form').addEventListener('submit', (event) => {
     event.preventDefault();
     if (saving) return;
+    if (shared) {
+      const action: AddWordAction = {
+        kind: 'add word',
+        id: crypto.randomUUID(),
+        revision: shared.revision,
+        spelling: spelling.value,
+        promptSentence: promptSentence.value,
+      };
+      void addSharedWord(action, showSpellingError);
+      return;
+    }
     try {
       const now = new Date();
       const next = editing
@@ -193,9 +263,7 @@ function renderWordList(practice: Practice, canPractice: boolean) {
         : addWord(practice, spelling.value, promptSentence.value, now);
       void saveAndRender(next, { viewAfterSave: 'word list', focus: '#spelling' });
     } catch (error) {
-      spellingError.textContent = (error as Error).message;
-      spelling.setAttribute('aria-invalid', 'true');
-      spelling.focus();
+      showSpellingError((error as Error).message);
     }
   });
   spelling.addEventListener('input', clearSpellingError);
@@ -247,6 +315,11 @@ function renderWordList(practice: Practice, canPractice: boolean) {
         clue.className = 'muted';
         clue.textContent = word.promptSentence;
         details.append(clue);
+      }
+      if (shared) {
+        item.append(details);
+        list.append(item);
+        continue;
       }
       const edit = document.createElement('button');
       edit.type = 'button';
@@ -455,14 +528,27 @@ function render(focus?: string) {
 
 async function start() {
   try {
+    if (__SHARED_PRACTICE__) {
+      renderSharedWordList(await readSharedWordList());
+      return;
+    }
     database = await openPracticeDatabase();
     saved = await readPractice(database);
     render();
-  } catch {
+  } catch (error) {
     const message = document.createElement('p');
     message.setAttribute('role', 'alert');
-    message.textContent =
-      'Practice could not be loaded. Check that browser storage is available and reload the page.';
+    if (!__SHARED_PRACTICE__) {
+      message.textContent =
+        'Practice could not be loaded. Check that browser storage is available and reload the page.';
+    } else if (error instanceof SignInRequired) {
+      message.textContent = 'Sign in again to view shared practice.';
+    } else if (error instanceof PracticeForbidden) {
+      message.textContent = 'Access to shared practice was denied.';
+    } else {
+      message.textContent =
+        'Shared practice could not be loaded. Check your connection and reload the page.';
+    }
     app.replaceChildren(message);
   }
 }
