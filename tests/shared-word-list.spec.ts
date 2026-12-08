@@ -61,6 +61,11 @@ test('a stale edit to a different Word is rejected and kept as a local draft', a
   await page.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByText('Come through the door.')).toBeVisible();
 
+  // Headless pages in independent contexts can both already be focused.
+  await otherPage.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(otherPage.getByText('Come through the door.')).toBeVisible();
+  await expect(otherSentence).toHaveValue('I thought you were here.');
+
   await otherSave.click();
   await expect(otherPage.getByRole('alert').filter({ hasText: /Practice changed/ })).toBeVisible();
   await expect(otherPage.getByText('Come through the door.')).toBeVisible();
@@ -120,4 +125,42 @@ test('editing trims the spelling and treats only an exact match as a duplicate',
     'café',
     'Café',
   ]);
+});
+
+test('restoring a practised Word keeps its Attempt and next review under the original spelling', async ({
+  page,
+  otherPage,
+}) => {
+  await addWord(page, 'loose');
+  await page.getByRole('button', { name: 'Start session' }).click();
+  await expect(page.getByRole('heading', { name: 'loose', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Correct', exact: true }).click();
+  const nextReview = page.getByText(/^Next review/).locator('time');
+  await expect(nextReview).toBeVisible();
+  const originalReview = await nextReview.evaluate((time: HTMLTimeElement) => time.dateTime);
+
+  await otherPage.reload();
+  await otherPage.getByRole('button', { name: 'Edit loose', exact: true }).click();
+  await otherPage.getByRole('button', { name: 'Remove word' }).click();
+  await expect(otherPage.getByText('Add a word to start practising.')).toBeVisible();
+  await addWord(otherPage, '  loose  ');
+
+  const resume = otherPage.getByRole('button', { name: 'Resume session' });
+  await resume.click();
+  await expect(otherPage.getByRole('heading', { name: 'All caught up' })).toBeVisible();
+  await expect(otherPage.getByText('1 of 1 correct')).toBeVisible();
+  await expect(otherPage.getByText(/^Next review/).locator('time')).toHaveAttribute(
+    'datetime',
+    originalReview
+  );
+
+  await otherPage.getByRole('button', { name: 'Word list' }).click();
+  await otherPage.getByRole('button', { name: 'Edit loose', exact: true }).click();
+  await otherPage.getByRole('textbox', { name: 'Spelling', exact: true }).fill('lose');
+  await otherPage.getByRole('button', { name: 'Save changes' }).click();
+  await expect(otherPage.getByRole('button', { name: 'Edit lose', exact: true })).toBeVisible();
+  await resume.click();
+  await expect(otherPage.getByRole('heading', { name: 'lose', exact: true })).toBeVisible();
+  await otherPage.getByRole('button', { name: 'Incorrect', exact: true }).click();
+  await expect(otherPage.getByText('1 of 2 correct')).toBeVisible();
 });

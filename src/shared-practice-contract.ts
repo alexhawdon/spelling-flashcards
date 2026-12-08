@@ -51,8 +51,22 @@ export interface OpenSessionAction extends Action {
   sessionId: string | null;
 }
 
+export interface MarkAction extends Action {
+  kind: 'mark';
+  sessionId: string;
+  spelling: string;
+  outcome: 'correct' | 'incorrect';
+}
+
+export interface UndoAction extends Action {
+  kind: 'undo';
+  sessionId: string;
+  attemptId: string;
+}
+
+export type SharedSessionAction = MarkAction | UndoAction;
 export type WordAction = AddWordAction | EditWordAction | RemoveWordAction;
-export type SharedAction = WordAction | OpenSessionAction;
+export type SharedAction = WordAction | OpenSessionAction | SharedSessionAction;
 
 export type SharedActionResult =
   | { status: 'saved' | 'conflict'; view: SharedPracticeView }
