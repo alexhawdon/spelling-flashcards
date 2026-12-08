@@ -1,6 +1,6 @@
 # Spelling Flashcards
 
-A parent adds words, prompts a child to spell them, marks each attempt, and tracks progress. The app saves practice in IndexedDB for the current browser and site address.
+Two parents can take turns practising spelling with the same child. The shared Worker saves the Word list, review schedule, Attempts, and unfinished Session in a SQLite-backed Durable Object. At the shared launch, both parents start with the same empty practice. Existing browser-local practice stays in IndexedDB.
 
 ## Setup
 
@@ -13,19 +13,24 @@ asdf plugin add nodejs https://github.com/asdf-vm/asdf-nodejs.git
 
 `./bin/setup` installs the Node.js version from `.tool-versions`, installs dependencies from the npm lockfile, and downloads the Playwright browsers. Run it again after a Node.js or Playwright version update. If Playwright reports missing system libraries on Linux or WSL, install them with `npm exec --no -- playwright install-deps chromium webkit`. That command may ask for `sudo`.
 
-Run `npm run dev` and open the local URL that Vite prints. For testing on a phone over Wi-Fi with Windows and WSL, see the [phone preview guide](.agents/skills/dev-server/SKILL.md).
+Run `npm run dev:shared` and open the local URL it prints to use the shared app with a local test identity and persistent local SQLite storage. Run `npm run dev` to work on the legacy IndexedDB app. For testing on a phone over Wi-Fi with Windows and WSL, see the [phone preview guide](.agents/skills/dev-server/SKILL.md).
 
 ## Development
 
 | Command | What it does |
 | --- | --- |
-| `npm run dev` | Start the Vite development server with live reload. |
+| `npm run dev` | Start the legacy app with Vite and live reload. |
 | `npm run format` | Format the TypeScript, CSS, and JSON files covered by Biome. |
+| `npm run dev:shared` | Build and run shared practice with local authentication and persistent local storage. |
 | `npm run check` | Check formatting, lint, type-check, and build the static app in `dist/`. |
-| `npm test` | Run the Playwright suite in Chromium and WebKit with mobile emulation. |
-| `npm run test:hosting` | Check which GitHub CI builds qualify for Cloudflare previews. |
+| `npm test` | Run the legacy browser checks in Chromium and WebKit with mobile emulation. |
+| `npm run build:shared-preview` | Build the shared Worker and assets in `.cloudflare/output/v1/`. |
+| `npm run test:shared` | Run the browser checks against the shared preview build and disposable local storage. Build the preview first. |
+| `npm run test:hosting` | Verify checked artifacts, preview publication and cleanup, production checkpoint gates, and the recovery protocol. |
 | `npm test -- tests/practice.spec.ts --project='Mobile Safari'` | Run one test file in one browser project. |
 | `npm test -- --ui` | Explore and rerun tests in the Playwright UI. |
+
+The local shared preview and its browser tests use synthetic assertions signed by a key generated at startup. A hosted build takes `ACCESS_ISSUER` and `ACCESS_AUDIENCE` from the intended Cloudflare Access application.
 
 ### Pre-commit checks
 
@@ -46,6 +51,8 @@ Dependabot opens weekly npm and GitHub Actions update PRs. Routine releases have
 | [`src/main.ts`](src/main.ts) | Render the screens and handle user actions. |
 | [`src/practice.ts`](src/practice.ts) | Word lists, sessions, attempts, and review scheduling. |
 | [`src/progress.ts`](src/progress.ts) | Weekly review accuracy. |
-| [`src/storage.ts`](src/storage.ts) | Read and save practice in IndexedDB. |
+| [`src/shared-practice.ts`](src/shared-practice.ts) | Read shared practice and submit revision-checked actions. |
+| [`worker/shared-practice.ts`](worker/shared-practice.ts) | Apply shared practice changes in SQLite and serve bounded reads. |
+| [`src/storage.ts`](src/storage.ts) | Read and save legacy browser-local practice in IndexedDB. |
 
-See the [glossary](GLOSSARY.md) for product terms, the [IndexedDB decision](docs/adr/0001-store-practice-in-indexeddb.md) for the persistence design, and the [private Cloudflare hosting runbook](docs/cloudflare-hosting.md) for setup, verification, and recovery.
+See the [glossary](GLOSSARY.md) for product terms, the [shared SQLite storage decision](docs/adr/0002-share-practice-in-a-sqlite-durable-object.md) for the persistence design, and the [private Cloudflare hosting runbook](docs/cloudflare-hosting.md) for setup, verification, and recovery.

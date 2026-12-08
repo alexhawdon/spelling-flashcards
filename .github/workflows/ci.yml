@@ -6,6 +6,7 @@ on:
     types: [opened, reopened, synchronize, edited]
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,6 +18,8 @@ concurrency:
 jobs:
   checks:
     name: Project checks
+    outputs:
+      worker-artifact: ${{ steps.worker.outputs.artifact }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -47,12 +50,102 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 7
+      - name: Build and validate the shared Worker
+        id: worker
+        env:
+          CF_SEND_TELEMETRY: 'false'
+          ACCESS_ISSUER: ${{ vars.CLOUDFLARE_ACCESS_ISSUER }}
+          PREVIEW_AUDIENCE: ${{ vars.CLOUDFLARE_PREVIEW_ACCESS_AUDIENCE }}
+          PRODUCTION_AUDIENCE: ${{ vars.CLOUDFLARE_PRODUCTION_ACCESS_AUDIENCE }}
+          CHECKPOINT_AUDIENCE: ${{ vars.CLOUDFLARE_PRODUCTION_CHECKPOINT_AUDIENCE }}
+          CHECKPOINT_CLIENT_ID: ${{ vars.CLOUDFLARE_PRODUCTION_CHECKPOINT_CLIENT_ID }}
+          CHECKPOINT_KV_ID: ${{ vars.CLOUDFLARE_PRODUCTION_CHECKPOINT_KV_ID }}
+          SHARED_RELEASES_ENABLED: ${{ vars.SHARED_PRACTICE_RELEASES_ENABLED }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/main && "$SHARED_RELEASES_ENABLED" == true ]]; then
+            export ACCESS_AUDIENCE="$PRODUCTION_AUDIENCE"
+            npm exec --no -- cf build --mode shared-production
+            node .github/scripts/validate-build.mjs . production workspace
+            npm exec --no -- cf deploy --prebuilt --mode shared-production --no-provision --dry-run
+            printf 'artifact=worker-production-%s\n' "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          else
+            export ACCESS_AUDIENCE="$PREVIEW_AUDIENCE"
+            CLOUDFLARE_PREVIEW_BUILD=true npm exec --no -- cf build --mode shared-preview
+            node .github/scripts/validate-build.mjs . preview workspace
+            if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+              npm exec --no -- cf previews deploy --prebuilt --mode shared-preview --preview-name "pr-${{ github.event.pull_request.number }}" --dry-run
+            fi
+            printf 'artifact=worker-preview-%s\n' "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save checked Worker and assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.worker.outputs.artifact }}
+          path: .cloudflare/output/v1/
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
 
   browser-tests:
     name: Browser tests
     needs: checks
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
+    container:
+      # Keep the browser image on the Playwright version in package-lock.json.
+      image: mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5
+      options: --user 1001
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .tool-versions
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vite-dist-${{ github.sha }}
+          path: dist/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.checks.outputs.worker-artifact }}
+          path: .cloudflare/output/v1/
+      - run: npm test -- --reporter=github --trace=retain-on-failure
+        env:
+          PLAYWRIGHT_USE_BUILD: '1'
+      - run: npm run test:shared -- --reporter=github --trace=retain-on-failure
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: playwright-test-results
+          path: test-results/
+          retention-days: 7
+
+  rehearsal:
+    name: Build and check disposable rehearsal
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      github.head_ref == 'integration/shared-practice-41' &&
+      vars.SHARED_PRACTICE_REHEARSAL_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CF_SEND_TELEMETRY: 'false'
+      ACCESS_ISSUER: ${{ vars.CLOUDFLARE_ACCESS_ISSUER }}
+      ACCESS_AUDIENCE: ${{ vars.CLOUDFLARE_REHEARSAL_ACCESS_AUDIENCE }}
+      PREVIEW_AUDIENCE: ${{ vars.CLOUDFLARE_PREVIEW_ACCESS_AUDIENCE }}
+      PRODUCTION_AUDIENCE: ${{ vars.CLOUDFLARE_PRODUCTION_ACCESS_AUDIENCE }}
+      CHECKPOINT_AUDIENCE: ${{ vars.CLOUDFLARE_REHEARSAL_CHECKPOINT_AUDIENCE }}
+      CHECKPOINT_CLIENT_ID: ${{ vars.CLOUDFLARE_REHEARSAL_CHECKPOINT_CLIENT_ID }}
+      CHECKPOINT_KV_ID: ${{ vars.CLOUDFLARE_REHEARSAL_CHECKPOINT_KV_ID }}
+      PRODUCTION_CHECKPOINT_AUDIENCE: ${{ vars.CLOUDFLARE_PRODUCTION_CHECKPOINT_AUDIENCE }}
+      PRODUCTION_CHECKPOINT_CLIENT_ID: ${{ vars.CLOUDFLARE_PRODUCTION_CHECKPOINT_CLIENT_ID }}
+      PRODUCTION_CHECKPOINT_KV_ID: ${{ vars.CLOUDFLARE_PRODUCTION_CHECKPOINT_KV_ID }}
+      PRODUCTION_CHECKPOINT_UNPROVISIONED: ${{ vars.CLOUDFLARE_PRODUCTION_CHECKPOINT_UNPROVISIONED }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,23 +156,40 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm exec --no -- playwright install --with-deps chromium webkit
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Build and validate the paused bootstrap
+        run: |
+          npm exec --no -- cf build --mode shared-rehearsal-bootstrap
+          node .github/scripts/validate-build.mjs . rehearsal-bootstrap workspace
+          npm exec --no -- cf deploy --prebuilt --mode shared-rehearsal-bootstrap --no-provision --dry-run
+      - name: Save checked rehearsal bootstrap
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: vite-dist-${{ github.sha }}
-          path: dist/
-      - run: npm test -- --reporter=github --trace=retain-on-failure
-        env:
-          PLAYWRIGHT_USE_BUILD: '1'
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+          name: worker-rehearsal-bootstrap-${{ github.sha }}-${{ github.run_attempt }}
+          path: .cloudflare/output/v1/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+      - name: Build and validate the rehearsal Worker
+        run: |
+          npm exec --no -- cf build --mode shared-rehearsal
+          node .github/scripts/validate-build.mjs . rehearsal workspace
+          npm exec --no -- cf deploy --prebuilt --mode shared-rehearsal --no-provision --dry-run
+      - run: npm run test:shared -- --reporter=github --trace=retain-on-failure
+      - name: Save checked rehearsal Worker and assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-test-results
-          path: test-results/
+          name: worker-rehearsal-${{ github.sha }}-${{ github.run_attempt }}
+          path: .cloudflare/output/v1/
+          include-hidden-files: true
+          if-no-files-found: error
           retention-days: 7
 
   production:
     name: Publish production
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main' &&
+      vars.SHARED_PRACTICE_RELEASES_ENABLED == 'true'
     needs: [checks, browser-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -97,32 +207,20 @@ jobs:
       - run: npm ci --ignore-scripts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: vite-dist-${{ github.sha }}
-          path: dist/
-      - name: Verify this revision is still on main
-        id: current
+          name: worker-production-${{ github.sha }}
+          path: ${{ runner.temp }}/production-site/.cloudflare/output/v1
+      - name: Checkpoint practice and publish the checked Worker
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          current_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
-          if [[ "$GITHUB_SHA" != "$current_sha" ]]; then
-            echo "Skipping $GITHUB_SHA because main is now at $current_sha." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          echo 'publish=true' >> "$GITHUB_OUTPUT"
-      - name: Publish checked build
-        if: steps.current.outputs.publish == 'true'
-        env:
-          CF_SEND_TELEMETRY: 'false'
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          : "${CLOUDFLARE_ACCOUNT_ID:?Set the Cloudflare account ID}"
-          : "${CLOUDFLARE_API_TOKEN:?Complete the production bootstrap first}"
-          deployment_record=$(mktemp)
-          WRANGLER_OUTPUT_FILE_PATH="$deployment_record" npm exec --no -- cf deploy ./dist --tag "$GITHUB_SHA" --quiet
-          version=$(jq -ser '
-            map(select(.type == "deploy" and .worker_name == "spelling-flashcards"))
-            | last | .version_id | strings | select(length > 0)
-          ' "$deployment_record")
-          printf 'Published Git commit %s as Cloudflare version %s.\n' "$GITHUB_SHA" "$version" >> "$GITHUB_STEP_SUMMARY"
+          ACCESS_ISSUER: ${{ vars.CLOUDFLARE_ACCESS_ISSUER }}
+          ACCESS_AUDIENCE: ${{ vars.CLOUDFLARE_PRODUCTION_ACCESS_AUDIENCE }}
+          PREVIEW_AUDIENCE: ${{ vars.CLOUDFLARE_PREVIEW_ACCESS_AUDIENCE }}
+          CHECKPOINT_AUDIENCE: ${{ vars.CLOUDFLARE_PRODUCTION_CHECKPOINT_AUDIENCE }}
+          CHECKPOINT_CLIENT_ID: ${{ vars.CLOUDFLARE_PRODUCTION_CHECKPOINT_CLIENT_ID }}
+          CHECKPOINT_CLIENT_SECRET: ${{ secrets.CLOUDFLARE_CHECKPOINT_CLIENT_SECRET }}
+          CHECKPOINT_KV_ID: ${{ vars.CLOUDFLARE_PRODUCTION_CHECKPOINT_KV_ID }}
+          PRACTICE_OBJECT_ID: ${{ vars.CLOUDFLARE_PRODUCTION_PRACTICE_OBJECT_ID }}
+          WORKER_ORIGIN: ${{ vars.CLOUDFLARE_PRODUCTION_WORKER_ORIGIN }}
+        run: node .github/scripts/production.mjs publish production "$RUNNER_TEMP/production-site"

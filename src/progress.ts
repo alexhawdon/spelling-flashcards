@@ -6,7 +6,7 @@ interface ReviewWeek {
   total: number;
 }
 
-function startOfWeek(date: Date): Date {
+export function startOfWeek(date: Date): Date {
   const monday = new Date(date);
   monday.setDate(date.getDate() - ((date.getDay() + 6) % 7));
   monday.setHours(0, 0, 0, 0);

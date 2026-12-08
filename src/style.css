@@ -290,6 +290,10 @@ input {
   padding-bottom: 0;
 }
 
+.progress-list + button {
+  margin-top: 0.8rem;
+}
+
 .week-ongoing {
   color: #4c5674;
   font-size: 0.875rem;

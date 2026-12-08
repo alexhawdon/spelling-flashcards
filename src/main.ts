@@ -16,7 +16,22 @@ import {
   type Practice,
   type SessionStartView,
 } from './practice';
-import { weeklyReviewAccuracy } from './progress';
+import { startOfWeek, weeklyReviewAccuracy } from './progress';
+import {
+  PracticeForbidden,
+  SignInRequired,
+  readSharedPractice,
+  readSharedSessionHistory,
+  readSharedWeeklyReviews,
+  saveSharedAction,
+} from './shared-practice';
+import {
+  type SharedActionResult,
+  type SharedPracticeView,
+  type SharedProgressPage,
+  type SharedSessionAction,
+  type WordAction,
+} from './shared-practice-contract';
 import { openPracticeDatabase, PracticeChangedError, readPractice, savePractice } from './storage';
 import './style.css';
 
@@ -26,12 +41,30 @@ const navigation = find<HTMLElement>('#app-navigation', header);
 const historyDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium' });
 const reviewDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
 
+declare const __SHARED_PRACTICE__: boolean;
+
 type View = SessionStartView | 'session';
+type PracticeSource =
+  | { local: Practice; shared?: never }
+  | { shared: SharedPracticeView; local?: never };
 
 interface SaveOptions {
   viewAfterSave?: View;
   focus?: string;
   retryAction?: 'correct' | 'incorrect' | 'undo';
+}
+
+interface WordFields {
+  spelling: string;
+  promptSentence: string;
+}
+
+interface WordDraft extends WordFields {
+  editing?: {
+    originalSpelling: string;
+    revision?: string;
+    addDraft: WordFields;
+  };
 }
 
 const viewButtons: Record<View, HTMLButtonElement> = {
@@ -44,6 +77,13 @@ let database: IDBDatabase;
 let saved: Awaited<ReturnType<typeof readPractice>>;
 let view: View = 'word list';
 let saving = false;
+let sharedView: SharedPracticeView | undefined;
+let sharedReveal = false;
+let sharedSessionStart: SessionStartView = 'word list';
+let currentWordDraft: (() => WordDraft) | undefined;
+let staleSharedView: SharedPracticeView | undefined;
+let pendingSharedSessionAction: SharedSessionAction | undefined;
+let refreshing = false;
 
 function find<T extends Element>(selector: string, root: ParentNode = app): T {
   const element = root.querySelector<T>(selector);
@@ -134,6 +174,10 @@ async function saveAndRender(next: Practice, options: SaveOptions = {}) {
 
 function openSession() {
   if (saving || view === 'session') return;
+  if (__SHARED_PRACTICE__) {
+    void openSharedSession(view);
+    return;
+  }
   const { practice } = saved;
   const now = new Date();
   const next = practice.session ? resumeSession(practice, now) : startSession(practice, now, view);
@@ -149,8 +193,12 @@ function openSession() {
 
 function openParentView(destination: SessionStartView) {
   if (saving || view === destination) return;
+  const leftPendingSessionSave = pendingSharedSessionAction !== undefined;
+  pendingSharedSessionAction = undefined;
   view = destination;
-  render('h1');
+  if (staleSharedView) renderSharedPractice(staleSharedView, 'h1');
+  else render('h1');
+  if (leftPendingSessionSave) void refreshSharedPractice();
 }
 
 function resultText(correct: number, total: number) {
@@ -162,10 +210,234 @@ function attemptResultText(attempts: { correct: boolean }[]) {
   return resultText(correctCount, attempts.length);
 }
 
-function renderWordList(practice: Practice, canPractice: boolean) {
-  const words = activeWords(practice).reverse();
+function renderSharedPractice(next: SharedPracticeView, focus?: string, wordDraft?: WordDraft) {
+  sharedView = next;
+  staleSharedView = undefined;
+  sharedReveal = false;
+  render(focus, wordDraft);
+}
+
+function updateSharedSessionControls() {
+  const saveLocked = Boolean(pendingSharedSessionAction || staleSharedView);
+  for (const button of app.querySelectorAll<HTMLButtonElement>(
+    '#correct, #incorrect, #undo, #finish'
+  )) {
+    button.disabled = saveLocked;
+  }
+  const reveal = app.querySelector<HTMLButtonElement>('#reveal');
+  if (reveal) reveal.disabled = Boolean(pendingSharedSessionAction);
+}
+
+function showSharedConflict() {
+  showError('Practice changed on another device.');
+  updateSharedSessionControls();
+  if (app.querySelector('#review-latest-practice')) return;
+  const review = document.createElement('button');
+  review.id = 'review-latest-practice';
+  review.className = 'secondary';
+  review.type = 'button';
+  review.textContent = 'Review latest practice';
+  review.addEventListener('click', () => {
+    if (!staleSharedView || saving) return;
+    if (!staleSharedView.session) view = 'word list';
+    renderSharedPractice(staleSharedView, 'h1');
+  });
+  find('#save-error').after(review);
+}
+
+async function refreshSharedPractice() {
+  if (
+    !sharedView ||
+    saving ||
+    refreshing ||
+    pendingSharedSessionAction ||
+    app.querySelector('#retry-save')
+  )
+    return;
+  const visible = sharedView;
+  const pending = staleSharedView;
+  refreshing = true;
+  try {
+    const latest = await readSharedPractice();
+    if (
+      saving ||
+      pendingSharedSessionAction ||
+      sharedView !== visible ||
+      staleSharedView !== pending ||
+      latest.revision === visible.revision
+    )
+      return;
+    if (view === 'session') {
+      staleSharedView = latest;
+      showSharedConflict();
+    } else {
+      renderSharedPractice(latest, undefined, currentWordDraft?.());
+    }
+  } catch (error) {
+    if (
+      !saving &&
+      !pendingSharedSessionAction &&
+      sharedView === visible &&
+      (error instanceof SignInRequired || error instanceof PracticeForbidden)
+    ) {
+      showSharedError(error, '');
+    }
+  } finally {
+    refreshing = false;
+  }
+}
+
+function showSharedError(error: unknown, fallback: string) {
+  if (error instanceof SignInRequired) {
+    showError('Sign in again to use shared practice.');
+  } else if (error instanceof PracticeForbidden) {
+    showError('Access to shared practice was denied.');
+  } else {
+    showError(fallback);
+  }
+}
+
+async function openSharedSession(startedFrom: SessionStartView) {
+  saving = true;
+  try {
+    const latest = await readSharedPractice();
+    const result = await saveSharedAction({
+      kind: 'open session',
+      id: crypto.randomUUID(),
+      revision: latest.revision,
+      sessionId: latest.session?.id ?? null,
+    });
+    if (result.status === 'invalid' || result.status === 'paused') {
+      showError(result.message);
+      return;
+    }
+    if (result.view.session) {
+      sharedSessionStart = startedFrom;
+      view = 'session';
+    }
+    renderSharedPractice(result.view, view === 'session' ? 'h1' : undefined);
+    if (result.status === 'conflict' && !result.view.session) {
+      showError('Practice changed on another device. Review the Word list before trying again.');
+    }
+  } catch (error) {
+    showSharedError(error, 'Practice could not be opened. Check your connection and try again.');
+  } finally {
+    saving = false;
+  }
+}
+
+async function saveSharedSessionAction(action: SharedSessionAction) {
+  if (
+    saving ||
+    staleSharedView ||
+    (pendingSharedSessionAction && pendingSharedSessionAction !== action)
+  )
+    return;
+
+  const retry = app.querySelector<HTMLButtonElement>('#retry-save');
+  const retrying = pendingSharedSessionAction === action;
+  pendingSharedSessionAction = action;
+  saving = true;
+  if (retry) retry.disabled = true;
+  app.querySelector('#save-confirmation')?.remove();
+  showError('');
+  updateSharedSessionControls();
+
+  let result: SharedActionResult;
+  try {
+    result = await saveSharedAction(action);
+  } catch (error) {
+    if (error instanceof SignInRequired || error instanceof PracticeForbidden) {
+      pendingSharedSessionAction = undefined;
+      retry?.remove();
+      updateSharedSessionControls();
+      showSharedError(error, '');
+    } else {
+      showError('The practice save could not be confirmed. Retry to check the original save.');
+      showRetry(retry, () => void saveSharedSessionAction(action));
+    }
+    return;
+  } finally {
+    saving = false;
+  }
+
+  pendingSharedSessionAction = undefined;
+  retry?.remove();
+  if (result.status === 'invalid' || result.status === 'paused') {
+    updateSharedSessionControls();
+    showError(result.message);
+  } else if (result.status === 'conflict') {
+    staleSharedView = result.view;
+    showSharedConflict();
+  } else {
+    const focus =
+      action.kind === 'finish' &&
+      sharedSessionStart === 'progress' &&
+      sharedView?.session?.attempts.length
+        ? '#session-history-heading'
+        : 'h1';
+    if (action.kind === 'finish' || !result.view.session) view = sharedSessionStart;
+    renderSharedPractice(result.view, focus);
+    if (retrying) {
+      const status = document.createElement('p');
+      status.id = 'save-confirmation';
+      status.setAttribute('role', 'status');
+      find('#save-error').after(status);
+      status.textContent = 'The original save was confirmed.';
+    }
+  }
+}
+
+async function saveSharedWord(action: WordAction, showSpellingError: (message: string) => void) {
+  const retry = app.querySelector<HTMLButtonElement>('#retry-save');
+  retry?.remove();
+  showError('');
+  saving = true;
+  try {
+    const result = await saveSharedAction(action);
+    if (result.status === 'invalid') {
+      if (action.kind === 'remove word') showError(result.message);
+      else showSpellingError(result.message);
+    } else if (result.status === 'paused') {
+      showError(result.message);
+    } else if (result.status === 'conflict') {
+      const draft = currentWordDraft?.();
+      if (draft?.editing) {
+        const { editing } = draft;
+        draft.editing = result.view.words.some((word) => word.spelling === editing.originalSpelling)
+          ? { ...editing, revision: result.view.revision }
+          : undefined;
+      }
+      renderSharedPractice(result.view, '#spelling', draft);
+      showError('Practice changed on another device. Review the Word list before saving again.');
+    } else {
+      renderSharedPractice(result.view, '#spelling');
+    }
+  } catch (error) {
+    if (error instanceof SignInRequired) {
+      showError('Sign in again to save shared practice.');
+    } else if (error instanceof PracticeForbidden) {
+      showError('Access to save shared practice was denied.');
+    } else {
+      showError('The Word save could not be confirmed.');
+      showRetry(null, () => {
+        if (!saving) void saveSharedWord(action, showSpellingError);
+      });
+    }
+  } finally {
+    saving = false;
+  }
+}
+
+function renderWordList(
+  { local, shared }: PracticeSource,
+  words: Pick<Practice['words'][number], 'spelling' | 'promptSentence' | 'addedAt'>[],
+  canPractice: boolean,
+  draft?: WordDraft
+) {
   const practiceButton = find<HTMLButtonElement>('#practice-button');
-  practiceButton.textContent = practice.session ? 'Resume session' : 'Start session';
+  practiceButton.textContent =
+    (shared?.session ?? local?.session) ? 'Resume session' : 'Start session';
   practiceButton.disabled = !canPractice;
   practiceButton.addEventListener('click', openSession);
 
@@ -175,53 +447,102 @@ function renderWordList(practice: Practice, canPractice: boolean) {
   const editTitle = find<HTMLElement>('#edit-title');
   const saveWord = find<HTMLButtonElement>('#save-word');
   const editActions = find<HTMLElement>('#edit-actions');
-  let editing: { spelling: string; button: HTMLButtonElement } | undefined;
-  let draft: { spelling: string; promptSentence: string };
+  let editing = draft?.editing;
+  let editButton: HTMLButtonElement | undefined;
+
+  const readFields = () => ({ spelling: spelling.value, promptSentence: promptSentence.value });
+  if (shared) currentWordDraft = () => ({ ...readFields(), editing });
+
+  const renderWordForm = (fields: WordFields) => {
+    spelling.value = fields.spelling;
+    promptSentence.value = fields.promptSentence;
+    editTitle.hidden = editActions.hidden = !editing;
+    if (editing) editTitle.textContent = `Edit ${editing.originalSpelling}`;
+    saveWord.textContent = editing ? 'Save changes' : 'Add word';
+  };
+  if (draft) renderWordForm(draft);
 
   const clearSpellingError = () => {
     spellingError.textContent = '';
     spelling.removeAttribute('aria-invalid');
   };
 
+  const clearWordRetry = () => {
+    const retry = app.querySelector('#retry-save');
+    if (shared && retry) {
+      retry.remove();
+      showError('');
+    }
+  };
+
+  const showSpellingError = (message: string) => {
+    spellingError.textContent = message;
+    spelling.setAttribute('aria-invalid', 'true');
+    spelling.focus();
+  };
+
   find('form').addEventListener('submit', (event) => {
     event.preventDefault();
     if (saving) return;
+    if (shared) {
+      const values = {
+        id: crypto.randomUUID(),
+        revision: editing?.revision ?? shared.revision,
+        ...readFields(),
+      };
+      const action: WordAction = editing
+        ? { kind: 'edit word', originalSpelling: editing.originalSpelling, ...values }
+        : { kind: 'add word', ...values };
+      void saveSharedWord(action, showSpellingError);
+      return;
+    }
     try {
       const now = new Date();
       const next = editing
-        ? editWord(practice, editing.spelling, spelling.value, promptSentence.value, now)
-        : addWord(practice, spelling.value, promptSentence.value, now);
+        ? editWord(local, editing.originalSpelling, spelling.value, promptSentence.value, now)
+        : addWord(local, spelling.value, promptSentence.value, now);
       void saveAndRender(next, { viewAfterSave: 'word list', focus: '#spelling' });
     } catch (error) {
-      spellingError.textContent = (error as Error).message;
-      spelling.setAttribute('aria-invalid', 'true');
-      spelling.focus();
+      showSpellingError((error as Error).message);
     }
   });
   spelling.addEventListener('input', clearSpellingError);
   find('#cancel-edit').addEventListener('click', () => {
     if (saving || !editing) return;
-    const { button } = editing;
+    const { addDraft } = editing;
     editing = undefined;
-    spelling.value = draft.spelling;
-    promptSentence.value = draft.promptSentence;
-    editTitle.hidden = editActions.hidden = true;
-    saveWord.textContent = 'Add word';
+    renderWordForm(addDraft);
     clearSpellingError();
-    button.focus();
+    clearWordRetry();
+    (editButton ?? spelling).focus();
   });
   find('#remove-word').addEventListener('click', () => {
-    if (editing)
-      void saveAndRender(removeWord(practice, editing.spelling), {
-        viewAfterSave: 'word list',
-        focus: '#spelling',
-      });
+    if (saving || !editing) return;
+    if (shared) {
+      void saveSharedWord(
+        {
+          kind: 'remove word',
+          id: crypto.randomUUID(),
+          revision: editing.revision ?? shared.revision,
+          spelling: editing.originalSpelling,
+        },
+        showSpellingError
+      );
+      return;
+    }
+    void saveAndRender(removeWord(local, editing.originalSpelling), {
+      viewAfterSave: 'word list',
+      focus: '#spelling',
+    });
   });
 
-  const lastSession = practice.completedSessions.at(-1);
-  if (lastSession) {
+  const lastSession = local?.completedSessions.at(-1);
+  const lastResult = shared?.latestSession
+    ? resultText(shared.latestSession.correct, shared.latestSession.total)
+    : lastSession && attemptResultText(lastSession.attempts);
+  if (lastResult) {
     find<HTMLElement>('#last-session').hidden = false;
-    find('#last-result').textContent = attemptResultText(lastSession.attempts);
+    find('#last-result').textContent = lastResult;
   }
 
   if (words.length) {
@@ -229,7 +550,7 @@ function renderWordList(practice: Practice, canPractice: boolean) {
     find<HTMLElement>('#empty-list').hidden = true;
     const list = find<HTMLUListElement>('#word-list');
     list.hidden = false;
-    for (const word of words) {
+    for (const word of [...words].reverse()) {
       const item = document.createElement('li');
       const details = document.createElement('div');
       const text = document.createElement('strong');
@@ -253,16 +574,18 @@ function renderWordList(practice: Practice, canPractice: boolean) {
       edit.className = 'secondary';
       edit.textContent = 'Edit';
       edit.setAttribute('aria-label', `Edit ${word.spelling}`);
+      if (editing?.originalSpelling === word.spelling) editButton = edit;
       edit.addEventListener('click', () => {
         if (saving) return;
-        if (!editing) draft = { spelling: spelling.value, promptSentence: promptSentence.value };
-        editing = { spelling: word.spelling, button: edit };
-        spelling.value = word.spelling;
-        promptSentence.value = word.promptSentence;
-        editTitle.textContent = `Edit ${word.spelling}`;
-        editTitle.hidden = editActions.hidden = false;
-        saveWord.textContent = 'Save changes';
+        editing = {
+          originalSpelling: word.spelling,
+          revision: shared?.revision,
+          addDraft: editing?.addDraft ?? readFields(),
+        };
+        editButton = edit;
+        renderWordForm(word);
         clearSpellingError();
+        clearWordRetry();
         spelling.focus();
       });
       item.append(details, edit);
@@ -278,10 +601,7 @@ function createHistoryDate(value: Date, prefix = '') {
   return date;
 }
 
-function renderWeeklyReviews(practice: Practice) {
-  const weeks = weeklyReviewAccuracy(practice, new Date());
-  if (weeks.length < 2) return;
-
+function appendWeeklyReviews(weeks: ReturnType<typeof weeklyReviewAccuracy>) {
   find<HTMLElement>('#weekly-reviews').hidden = false;
   const list = find<HTMLOListElement>('#review-weeks');
   for (const { start, correct, total, isCurrentWeek } of weeks) {
@@ -307,31 +627,116 @@ function renderWeeklyReviews(practice: Practice) {
   }
 }
 
-function renderProgress(practice: Practice) {
-  renderWeeklyReviews(practice);
-  const sessions = [...practice.completedSessions]
-    .reverse()
-    .sort((first, second) => second.startedAt.getTime() - first.startedAt.getTime());
+function appendSessionResults(sessions: { startedAt: Date; result: string }[]) {
   if (!sessions.length) return;
 
   const history = find<HTMLOListElement>('#session-history');
   history.hidden = false;
   find<HTMLElement>('#no-completed-sessions').hidden = true;
-  for (const { startedAt, attempts } of sessions) {
+  for (const { startedAt, result } of sessions) {
     const row = document.createElement('li');
-    const result = document.createElement('strong');
-    result.textContent = attemptResultText(attempts);
-    row.append(createHistoryDate(startedAt), result);
+    const counts = document.createElement('strong');
+    counts.textContent = result;
+    row.append(createHistoryDate(startedAt), counts);
     history.append(row);
   }
 }
 
-function renderSession(practice: Practice, session: NonNullable<Practice['session']>) {
-  find('#finish').addEventListener('click', () => {
-    const destination = session.startedFrom ?? 'word list';
+function renderProgress(practice: Practice) {
+  const weeks = weeklyReviewAccuracy(practice, new Date());
+  if (weeks.length >= 2) appendWeeklyReviews(weeks);
+  const sessions = [...practice.completedSessions]
+    .reverse()
+    .sort((first, second) => second.startedAt.getTime() - first.startedAt.getTime());
+  appendSessionResults(
+    sessions.map(({ startedAt, attempts }) => ({ startedAt, result: attemptResultText(attempts) }))
+  );
+}
+
+function loadProgressPages<Item>(
+  older: HTMLButtonElement,
+  readPage: (before: string | null) => Promise<SharedProgressPage<Item>>,
+  display: (items: Item[], firstPage: boolean) => void
+) {
+  let nextBefore: string | null = null;
+  const load = async () => {
+    older.disabled = true;
+    try {
+      const result = await readPage(nextBefore);
+      if (!older.isConnected) return;
+      display(result.items, nextBefore === null);
+      nextBefore = result.nextBefore;
+      older.hidden = nextBefore === null;
+    } catch (error) {
+      if (older.isConnected) showSharedError(error, 'Progress could not be loaded.');
+    } finally {
+      older.disabled = false;
+    }
+  };
+  older.addEventListener('click', () => {
+    showError('');
+    void load();
+  });
+  return load();
+}
+
+function renderSharedProgress() {
+  const status = find<HTMLElement>('#progress-loading');
+  const empty = find<HTMLElement>('#no-completed-sessions');
+  status.hidden = false;
+  empty.hidden = true;
+  const sessions = loadProgressPages(find('#older-sessions'), readSharedSessionHistory, (items) => {
+    empty.hidden = items.length > 0;
+    appendSessionResults(
+      items.map(({ startedAt, correct, total }) => ({
+        startedAt: new Date(startedAt),
+        result: resultText(correct, total),
+      }))
+    );
+  });
+  const reviews = loadProgressPages(
+    find('#older-review-weeks'),
+    readSharedWeeklyReviews,
+    (items, firstPage) => {
+      if (firstPage && items.length < 2) return;
+      const current = startOfWeek(new Date()).toISOString();
+      appendWeeklyReviews(
+        items.map(({ start, correct, total }) => ({
+          start: new Date(start),
+          correct,
+          total,
+          isCurrentWeek: start === current,
+        }))
+      );
+    }
+  );
+  void Promise.all([sessions, reviews]).then(() => {
+    status.hidden = true;
+  });
+}
+
+function renderSession(
+  { local, shared }: PracticeSource,
+  session: NonNullable<Practice['session'] | SharedPracticeView['session']>
+) {
+  const sharedSession = shared?.session;
+  const sharedRevision = shared?.revision;
+  const finish = find<HTMLButtonElement>('#finish');
+  finish.addEventListener('click', () => {
+    if (sharedSession && sharedRevision) {
+      void saveSharedSessionAction({
+        kind: 'finish',
+        id: crypto.randomUUID(),
+        revision: sharedRevision,
+        sessionId: sharedSession.id,
+      });
+      return;
+    }
+    if (!local?.session) return;
+    const destination = local.session.startedFrom ?? 'word list';
     const focus =
       destination === 'progress' && session.attempts.length ? '#session-history-heading' : 'h1';
-    void saveAndRender(finishSession(practice), { viewAfterSave: destination, focus });
+    void saveAndRender(finishSession(local), { viewAfterSave: destination, focus });
   });
 
   const fullscreen = find<HTMLButtonElement>('#fullscreen');
@@ -344,11 +749,25 @@ function renderSession(practice: Practice, session: NonNullable<Practice['sessio
   }
 
   const undo = find<HTMLButtonElement>('#undo');
-  if (session.undo) {
+  const undoAttemptId = sharedSession?.undoAttemptId;
+  if (sharedSession && sharedRevision && undoAttemptId) {
     undo.hidden = false;
     undo.addEventListener(
       'click',
-      () => void saveAndRender(undoAttempt(practice, new Date()), { retryAction: 'undo' })
+      () =>
+        void saveSharedSessionAction({
+          kind: 'undo',
+          id: crypto.randomUUID(),
+          revision: sharedRevision,
+          sessionId: sharedSession.id,
+          attemptId: undoAttemptId,
+        })
+    );
+  } else if (local?.session?.undo) {
+    undo.hidden = false;
+    undo.addEventListener(
+      'click',
+      () => void saveAndRender(undoAttempt(local, new Date()), { retryAction: 'undo' })
     );
   }
 
@@ -362,7 +781,9 @@ function renderSession(practice: Practice, session: NonNullable<Practice['sessio
       detail.textContent = attemptResultText(session.attempts);
       detail.hidden = false;
     }
-    const due = nextScheduledReview(practice, new Date());
+    const due = shared
+      ? shared.nextReviewAt && new Date(shared.nextReviewAt)
+      : nextScheduledReview(local, new Date());
     if (due) {
       const time = find<HTMLTimeElement>('#next-review time');
       time.dateTime = due.toISOString();
@@ -375,35 +796,55 @@ function renderSession(practice: Practice, session: NonNullable<Practice['sessio
   const { spelling } = session.step;
   heading.textContent = spelling;
   stage.textContent = 'Read aloud';
-  const word = findWord(practice, spelling);
+  const word = shared
+    ? shared.words.find((word) => word.spelling === spelling)
+    : findWord(local, spelling);
   if (word?.promptSentence) {
     detail.textContent = word.promptSentence;
     detail.hidden = false;
   }
   find<HTMLElement>('#practice-actions').hidden = false;
-  find('#reveal').addEventListener(
-    'click',
-    () => void saveAndRender(setPromptStep(practice, 'reveal'))
-  );
+  find('#reveal').addEventListener('click', () => {
+    if (saving) return;
+    if (shared) {
+      sharedReveal = true;
+      render();
+    } else {
+      void saveAndRender(setPromptStep(local, 'reveal'));
+    }
+  });
   for (const outcome of ['correct', 'incorrect'] as const) {
-    find(`#${outcome}`).addEventListener(
-      'click',
-      () =>
-        void saveAndRender(markAttempt(practice, outcome, new Date()), {
-          retryAction: outcome,
-        })
-    );
+    find(`#${outcome}`).addEventListener('click', () => {
+      if (sharedSession && sharedRevision) {
+        void saveSharedSessionAction({
+          kind: 'mark',
+          id: crypto.randomUUID(),
+          revision: sharedRevision,
+          sessionId: sharedSession.id,
+          spelling,
+          outcome,
+        });
+      } else if (local) {
+        void saveAndRender(markAttempt(local, outcome, new Date()), { retryAction: outcome });
+      }
+    });
   }
 }
 
-function renderReveal(practice: Practice, spelling: string) {
+function renderReveal({ local, shared }: PracticeSource, spelling: string) {
   const button = find<HTMLButtonElement>('#return-to-prompt');
   button.textContent = spelling;
-  const returnToPrompt = () =>
-    void saveAndRender(setPromptStep(practice, 'prompt'), {
-      viewAfterSave: 'session',
-      focus: '#reveal',
-    });
+  const returnToPrompt = () => {
+    if (shared) {
+      sharedReveal = false;
+      render('#reveal');
+    } else {
+      void saveAndRender(setPromptStep(local, 'prompt'), {
+        viewAfterSave: 'session',
+        focus: '#reveal',
+      });
+    }
+  };
   button.addEventListener('click', returnToPrompt);
   button.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') returnToPrompt();
@@ -420,11 +861,22 @@ function mountView(templateId: string) {
   app.replaceChildren(template.content.cloneNode(true), error);
 }
 
-function render(focus?: string) {
-  const { practice } = saved;
-  const session = view === 'session' ? practice.session : null;
-  const reveal = session?.step.name === 'reveal' ? session.step : null;
-  const canPractice = Boolean(practice.session) || activeWords(practice).length > 0;
+function render(focus?: string, wordDraft?: WordDraft) {
+  currentWordDraft = undefined;
+  const source: PracticeSource = sharedView ? { shared: sharedView } : { local: saved.practice };
+  const practiceSession = source.shared ? source.shared.session : source.local.session;
+  const session = view === 'session' ? practiceSession : null;
+  const step = session?.step;
+  const reveal =
+    step && step.name !== 'caught up' && (sharedReveal || step.name === 'reveal') ? step : null;
+  const words = source.shared
+    ? source.shared.words.map(({ spelling, promptSentence, addedAt }) => ({
+        spelling,
+        promptSentence,
+        addedAt: new Date(addedAt),
+      }))
+    : activeWords(source.local);
+  const canPractice = Boolean(practiceSession) || words.length > 0;
   header.hidden = Boolean(reveal);
   navigation.hidden = false;
   viewButtons.session.disabled = !canPractice;
@@ -436,38 +888,60 @@ function render(focus?: string) {
 
   if (reveal) {
     mountView('#reveal-view');
-    renderReveal(practice, reveal.spelling);
+    renderReveal(source, reveal.spelling);
+    if (staleSharedView) showSharedConflict();
     return;
   }
   if (session) {
     mountView('#session-view');
-    renderSession(practice, session);
+    renderSession(source, session);
   } else if (view === 'progress') {
     mountView('#progress-view');
-    renderProgress(practice);
+    if (source.shared) renderSharedProgress();
+    else renderProgress(source.local);
   } else {
     mountView('#word-list-view');
-    renderWordList(practice, canPractice);
+    renderWordList(source, words, canPractice, wordDraft);
   }
   syncFullscreen();
+  if (staleSharedView) showSharedConflict();
   if (focus) find<HTMLElement>(focus).focus();
 }
 
 async function start() {
   try {
+    if (__SHARED_PRACTICE__) {
+      renderSharedPractice(await readSharedPractice());
+      return;
+    }
     database = await openPracticeDatabase();
     saved = await readPractice(database);
     render();
-  } catch {
+  } catch (error) {
     const message = document.createElement('p');
     message.setAttribute('role', 'alert');
-    message.textContent =
-      'Practice could not be loaded. Check that browser storage is available and reload the page.';
+    if (!__SHARED_PRACTICE__) {
+      message.textContent =
+        'Practice could not be loaded. Check that browser storage is available and reload the page.';
+    } else if (error instanceof SignInRequired) {
+      message.textContent = 'Sign in again to view shared practice.';
+    } else if (error instanceof PracticeForbidden) {
+      message.textContent = 'Access to shared practice was denied.';
+    } else {
+      message.textContent =
+        'Shared practice could not be loaded. Check your connection and reload the page.';
+    }
     app.replaceChildren(message);
   }
 }
 
 document.addEventListener('fullscreenchange', syncFullscreen);
+if (__SHARED_PRACTICE__) {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void refreshSharedPractice();
+  });
+  window.addEventListener('focus', () => void refreshSharedPractice());
+}
 viewButtons['word list'].addEventListener('click', () => openParentView('word list'));
 viewButtons.session.addEventListener('click', openSession);
 viewButtons.progress.addEventListener('click', () => openParentView('progress'));

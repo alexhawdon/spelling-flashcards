@@ -57,14 +57,17 @@
       <div class="page-heading">
         <h1 tabindex="-1">Progress</h1>
       </div>
+      <p id="progress-loading" class="muted" role="status" hidden>Loading progress…</p>
       <section id="weekly-reviews" class="panel progress-panel" aria-labelledby="weekly-reviews-heading" hidden>
         <h2 id="weekly-reviews-heading">Weekly review accuracy</h2>
         <ol id="review-weeks" class="progress-list" role="list"></ol>
+        <button id="older-review-weeks" class="secondary" type="button" hidden>Show older weeks</button>
       </section>
       <section class="panel progress-panel" aria-labelledby="session-history-heading">
         <h2 id="session-history-heading" tabindex="-1">Session history</h2>
         <p id="no-completed-sessions" class="muted">No completed sessions yet.</p>
         <ol id="session-history" class="progress-list" role="list" hidden></ol>
+        <button id="older-sessions" class="secondary" type="button" hidden>Show older sessions</button>
       </section>
     </template>
 

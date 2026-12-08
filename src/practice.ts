@@ -53,12 +53,14 @@ export function activeWords(practice: Practice): Word[] {
   return practice.words.filter(isActiveWord);
 }
 
+export class SpellingValidationError extends Error {}
+
 function validateSpelling(practice: Practice, input: string, originalSpelling?: string) {
   const spelling = input.trim();
-  if (!spelling) throw new Error('Enter a spelling.');
+  if (!spelling) throw new SpellingValidationError('Enter a spelling.');
   const existing = findWord(practice, spelling);
   if (isActiveWord(existing) && spelling !== originalSpelling) {
-    throw new Error('That spelling is already on your word list.');
+    throw new SpellingValidationError('That spelling is already on your word list.');
   }
   return { spelling, existing };
 }
@@ -138,7 +140,7 @@ export function editWord(
   return { ...practice, words };
 }
 
-export function isRecentWord(word: Word, now: Date): boolean {
+export function isRecentWord(word: Pick<Word, 'addedAt'>, now: Date): boolean {
   if (!word.addedAt) return false;
   const age = now.getTime() - word.addedAt.getTime();
   return age >= 0 && age < recentWordWindowMs;
