@@ -24,9 +24,9 @@ import {
   saveSharedAction,
 } from './shared-practice';
 import {
-  type AddWordAction,
   type SharedPracticeView,
   type SharedSessionAction,
+  type WordAction,
   practiceFromSharedView,
 } from './shared-practice-contract';
 import { openPracticeDatabase, PracticeChangedError, readPractice, savePractice } from './storage';
@@ -48,6 +48,19 @@ interface SaveOptions {
   retryAction?: 'correct' | 'incorrect' | 'undo';
 }
 
+interface WordFields {
+  spelling: string;
+  promptSentence: string;
+}
+
+interface WordDraft extends WordFields {
+  editing?: {
+    originalSpelling: string;
+    revision?: string;
+    addDraft: WordFields;
+  };
+}
+
 const viewButtons: Record<View, HTMLButtonElement> = {
   'word list': find('#nav-words', navigation),
   session: find('#nav-practice', navigation),
@@ -60,6 +73,7 @@ let view: View = 'word list';
 let saving = false;
 let sharedView: SharedPracticeView | undefined;
 let sharedReveal = false;
+let currentWordDraft: (() => WordDraft) | undefined;
 let staleSharedView: SharedPracticeView | undefined;
 let refreshing = false;
 
@@ -185,11 +199,11 @@ function attemptResultText(attempts: { correct: boolean }[]) {
   return resultText(correctCount, attempts.length);
 }
 
-function renderSharedPractice(next: SharedPracticeView, focus?: string) {
+function renderSharedPractice(next: SharedPracticeView, focus?: string, wordDraft?: WordDraft) {
   sharedView = next;
   staleSharedView = undefined;
   sharedReveal = false;
-  render(focus);
+  render(focus, wordDraft);
 }
 
 function showSharedConflict() {
@@ -231,7 +245,7 @@ async function refreshSharedPractice() {
       staleSharedView = latest;
       showSharedConflict();
     } else {
-      renderSharedPractice(latest);
+      renderSharedPractice(latest, undefined, currentWordDraft?.());
     }
   } catch (error) {
     if (
@@ -302,7 +316,7 @@ async function saveSharedSessionAction(action: SharedSessionAction) {
   }
 }
 
-async function addSharedWord(action: AddWordAction, showSpellingError: (message: string) => void) {
+async function saveSharedWord(action: WordAction, showSpellingError: (message: string) => void) {
   const retry = app.querySelector<HTMLButtonElement>('#retry-save');
   retry?.remove();
   showError('');
@@ -310,13 +324,19 @@ async function addSharedWord(action: AddWordAction, showSpellingError: (message:
   try {
     const result = await saveSharedAction(action);
     if (result.status === 'invalid') {
-      showSpellingError(result.message);
+      if (action.kind === 'remove word') showError(result.message);
+      else showSpellingError(result.message);
     } else if (result.status === 'paused') {
       showError(result.message);
     } else if (result.status === 'conflict') {
-      renderSharedPractice(result.view, '#spelling');
-      find<HTMLInputElement>('#spelling').value = action.spelling;
-      find<HTMLInputElement>('#prompt-sentence').value = action.promptSentence;
+      const draft = currentWordDraft?.();
+      if (draft?.editing) {
+        const { editing } = draft;
+        draft.editing = result.view.words.some((word) => word.spelling === editing.originalSpelling)
+          ? { ...editing, revision: result.view.revision }
+          : undefined;
+      }
+      renderSharedPractice(result.view, '#spelling', draft);
       showError('Practice changed on another device. Review the Word list before saving again.');
     } else {
       renderSharedPractice(result.view, '#spelling');
@@ -329,7 +349,7 @@ async function addSharedWord(action: AddWordAction, showSpellingError: (message:
     } else {
       showError('The Word save could not be confirmed.');
       showRetry(null, () => {
-        if (!saving) void addSharedWord(action, showSpellingError);
+        if (!saving) void saveSharedWord(action, showSpellingError);
       });
     }
   } finally {
@@ -337,7 +357,12 @@ async function addSharedWord(action: AddWordAction, showSpellingError: (message:
   }
 }
 
-function renderWordList(practice: Practice, canPractice: boolean, shared?: SharedPracticeView) {
+function renderWordList(
+  practice: Practice,
+  canPractice: boolean,
+  shared?: SharedPracticeView,
+  draft?: WordDraft
+) {
   const words = activeWords(practice).reverse();
   const practiceButton = find<HTMLButtonElement>('#practice-button');
   practiceButton.textContent = practice.session ? 'Resume session' : 'Start session';
@@ -350,12 +375,32 @@ function renderWordList(practice: Practice, canPractice: boolean, shared?: Share
   const editTitle = find<HTMLElement>('#edit-title');
   const saveWord = find<HTMLButtonElement>('#save-word');
   const editActions = find<HTMLElement>('#edit-actions');
-  let editing: { spelling: string; button: HTMLButtonElement } | undefined;
-  let draft: { spelling: string; promptSentence: string };
+  let editing = draft?.editing;
+  let editButton: HTMLButtonElement | undefined;
+
+  const readFields = () => ({ spelling: spelling.value, promptSentence: promptSentence.value });
+  if (shared) currentWordDraft = () => ({ ...readFields(), editing });
+
+  const renderWordForm = (fields: WordFields) => {
+    spelling.value = fields.spelling;
+    promptSentence.value = fields.promptSentence;
+    editTitle.hidden = editActions.hidden = !editing;
+    if (editing) editTitle.textContent = `Edit ${editing.originalSpelling}`;
+    saveWord.textContent = editing ? 'Save changes' : 'Add word';
+  };
+  if (draft) renderWordForm(draft);
 
   const clearSpellingError = () => {
     spellingError.textContent = '';
     spelling.removeAttribute('aria-invalid');
+  };
+
+  const clearWordRetry = () => {
+    const retry = app.querySelector('#retry-save');
+    if (shared && retry) {
+      retry.remove();
+      showError('');
+    }
   };
 
   const showSpellingError = (message: string) => {
@@ -368,20 +413,21 @@ function renderWordList(practice: Practice, canPractice: boolean, shared?: Share
     event.preventDefault();
     if (saving) return;
     if (shared) {
-      const action: AddWordAction = {
-        kind: 'add word',
+      const values = {
         id: crypto.randomUUID(),
-        revision: shared.revision,
-        spelling: spelling.value,
-        promptSentence: promptSentence.value,
+        revision: editing?.revision ?? shared.revision,
+        ...readFields(),
       };
-      void addSharedWord(action, showSpellingError);
+      const action: WordAction = editing
+        ? { kind: 'edit word', originalSpelling: editing.originalSpelling, ...values }
+        : { kind: 'add word', ...values };
+      void saveSharedWord(action, showSpellingError);
       return;
     }
     try {
       const now = new Date();
       const next = editing
-        ? editWord(practice, editing.spelling, spelling.value, promptSentence.value, now)
+        ? editWord(practice, editing.originalSpelling, spelling.value, promptSentence.value, now)
         : addWord(practice, spelling.value, promptSentence.value, now);
       void saveAndRender(next, { viewAfterSave: 'word list', focus: '#spelling' });
     } catch (error) {
@@ -391,21 +437,31 @@ function renderWordList(practice: Practice, canPractice: boolean, shared?: Share
   spelling.addEventListener('input', clearSpellingError);
   find('#cancel-edit').addEventListener('click', () => {
     if (saving || !editing) return;
-    const { button } = editing;
+    const { addDraft } = editing;
     editing = undefined;
-    spelling.value = draft.spelling;
-    promptSentence.value = draft.promptSentence;
-    editTitle.hidden = editActions.hidden = true;
-    saveWord.textContent = 'Add word';
+    renderWordForm(addDraft);
     clearSpellingError();
-    button.focus();
+    clearWordRetry();
+    (editButton ?? spelling).focus();
   });
   find('#remove-word').addEventListener('click', () => {
-    if (editing)
-      void saveAndRender(removeWord(practice, editing.spelling), {
-        viewAfterSave: 'word list',
-        focus: '#spelling',
-      });
+    if (saving || !editing) return;
+    if (shared) {
+      void saveSharedWord(
+        {
+          kind: 'remove word',
+          id: crypto.randomUUID(),
+          revision: editing.revision ?? shared.revision,
+          spelling: editing.originalSpelling,
+        },
+        showSpellingError
+      );
+      return;
+    }
+    void saveAndRender(removeWord(practice, editing.originalSpelling), {
+      viewAfterSave: 'word list',
+      focus: '#spelling',
+    });
   });
 
   const lastSession = practice.completedSessions.at(-1);
@@ -438,26 +494,23 @@ function renderWordList(practice: Practice, canPractice: boolean, shared?: Share
         clue.textContent = word.promptSentence;
         details.append(clue);
       }
-      if (shared) {
-        item.append(details);
-        list.append(item);
-        continue;
-      }
       const edit = document.createElement('button');
       edit.type = 'button';
       edit.className = 'secondary';
       edit.textContent = 'Edit';
       edit.setAttribute('aria-label', `Edit ${word.spelling}`);
+      if (editing?.originalSpelling === word.spelling) editButton = edit;
       edit.addEventListener('click', () => {
         if (saving) return;
-        if (!editing) draft = { spelling: spelling.value, promptSentence: promptSentence.value };
-        editing = { spelling: word.spelling, button: edit };
-        spelling.value = word.spelling;
-        promptSentence.value = word.promptSentence;
-        editTitle.textContent = `Edit ${word.spelling}`;
-        editTitle.hidden = editActions.hidden = false;
-        saveWord.textContent = 'Save changes';
+        editing = {
+          originalSpelling: word.spelling,
+          revision: shared?.revision,
+          addDraft: editing?.addDraft ?? readFields(),
+        };
+        editButton = edit;
+        renderWordForm(word);
         clearSpellingError();
+        clearWordRetry();
         spelling.focus();
       });
       item.append(details, edit);
@@ -654,7 +707,8 @@ function mountView(templateId: string) {
   app.replaceChildren(template.content.cloneNode(true), error);
 }
 
-function render(focus?: string) {
+function render(focus?: string, wordDraft?: WordDraft) {
+  currentWordDraft = undefined;
   const practice = sharedView ? practiceFromSharedView(sharedView) : saved.practice;
   const session = view === 'session' ? practice.session : null;
   const step = session?.step;
@@ -685,7 +739,7 @@ function render(focus?: string) {
     renderProgress(practice);
   } else {
     mountView('#word-list-view');
-    renderWordList(practice, canPractice, sharedView);
+    renderWordList(practice, canPractice, sharedView, wordDraft);
   }
   syncFullscreen();
   if (staleSharedView) showSharedConflict();

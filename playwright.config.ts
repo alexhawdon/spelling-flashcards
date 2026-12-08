@@ -4,7 +4,7 @@ const baseURL = 'http://127.0.0.1:4173';
 
 export default defineConfig({
   testDir: './tests',
-  testIgnore: 'shared-practice.spec.ts',
+  testIgnore: ['shared-practice.spec.ts', 'shared-word-list.spec.ts'],
   use: { baseURL },
   projects: [
     { name: 'Mobile Chrome', use: { ...devices['Pixel 7'] } },
