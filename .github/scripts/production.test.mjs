@@ -29,8 +29,11 @@ const settings = {
   GITHUB_SHA: incomingSha,
   GITHUB_RUN_ID: '1872',
   GITHUB_RUN_ATTEMPT: '2',
+  HOME: '/example/home',
+  XDG_STATE_HOME: '/example/github-state',
   GH_TOKEN: 'test-only-github',
   GITHUB_TOKEN: 'test-only-alternate-github',
+  UNRELATED_SECRET: 'release-test-secret',
 };
 
 async function artifact(t, modify = () => {}) {
@@ -91,8 +94,12 @@ function harness({
     async command(executable, args, { cwd, env } = {}) {
       if (executable === 'gh') {
         assert.deepEqual(args, ['api', 'repos/alexhawdon/spelling-flashcards/git/ref/heads/main']);
-        assert.equal(env.CLOUDFLARE_API_TOKEN, undefined);
-        assert.equal(env.CHECKPOINT_CLIENT_SECRET, undefined);
+        assert.deepEqual(env, {
+          PATH: settings.PATH,
+          HOME: settings.HOME,
+          XDG_STATE_HOME: settings.XDG_STATE_HOME,
+          GH_TOKEN: settings.GH_TOKEN,
+        });
         calls.push('check Git revision');
         const sha = calls.includes('request checkpoint') ? headAfterCheckpoint : head;
         return JSON.stringify({ object: { sha } });
@@ -429,6 +436,12 @@ test('rehearsal stages only the exact digest of the current successful PR artifa
       return command(executable, args, options);
     }
     assert.equal(executable, 'gh');
+    assert.deepEqual(options.env, {
+      PATH: env.PATH,
+      HOME: env.HOME,
+      XDG_STATE_HOME: env.XDG_STATE_HOME,
+      GH_TOKEN: env.GH_TOKEN,
+    });
     const responses = {
       'repos/alexhawdon/spelling-flashcards': repository,
       'actions/runs/1872': workflow,

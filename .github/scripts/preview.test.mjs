@@ -295,8 +295,11 @@ const previewSettings = {
   CLOUDFLARE_ACCOUNT_ID: '3'.repeat(32),
   CLOUDFLARE_API_TOKEN: 'preview-scoped-token',
   GITHUB_REPOSITORY: 'owner/spelling-flashcards',
+  HOME: '/example/home',
+  XDG_STATE_HOME: '/example/github-state',
   GH_TOKEN: 'github-read-token',
   GITHUB_TOKEN: 'alternate-github-token',
+  UNRELATED_SECRET: 'preview-test-secret',
 };
 const checkedJob = {
   number: '30',
@@ -352,8 +355,12 @@ function cloudflareHarness({
     },
     async command(executable, args, options) {
       if (executable === 'gh') {
-        assert.equal(options.env.GH_TOKEN, 'github-read-token');
-        assert.equal(options.env.CLOUDFLARE_API_TOKEN, undefined);
+        assert.deepEqual(options.env, {
+          PATH: previewSettings.PATH,
+          HOME: previewSettings.HOME,
+          XDG_STATE_HOME: previewSettings.XDG_STATE_HOME,
+          GH_TOKEN: previewSettings.GH_TOKEN,
+        });
         const endpoint = args[3].replace('repos/owner/spelling-flashcards/', '');
         const { currentPull = pull, currentArtifact = artifact } = afterCloudflare?.(lookups) ?? {};
         const responses = {

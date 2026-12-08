@@ -1,7 +1,7 @@
 import { appendFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { gitSha } from '../../worker/checkpoint-contract.ts';
-import { command } from './release-command.mjs';
+import { command, githubEnvironment } from './release-command.mjs';
 
 const idPattern = /^[1-9][0-9]*$/;
 const artifactPattern = /^worker-preview-([0-9a-f]{40})$/;
@@ -14,7 +14,7 @@ export function githubApi(env, run) {
   const endpoint = `repos/${env.GITHUB_REPOSITORY}`;
   const github = (path, options, ...args) =>
     run('gh', ['api', '--method', 'GET', path ? `${endpoint}/${path}` : endpoint, ...args], {
-      env: { PATH: env.PATH, GH_TOKEN: env.GH_TOKEN },
+      env: githubEnvironment(env),
       ...options,
     });
 

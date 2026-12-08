@@ -9,7 +9,7 @@ import {
 } from '../../worker/checkpoint-contract.ts';
 import { checkpointTarget } from '../../hosting-targets.ts';
 import { checkedRehearsal } from './rehearsal.mjs';
-import { command, publisherEnvironment } from './release-command.mjs';
+import { command, githubEnvironment, publisherEnvironment } from './release-command.mjs';
 import { validateBuildOutput } from './validate-build.mjs';
 
 const count = /^[1-9][0-9]*$/;
@@ -104,7 +104,6 @@ export async function publish(
     GITHUB_SHA: incomingSha,
     GITHUB_RUN_ID: runId,
     GITHUB_RUN_ATTEMPT: runAttempt,
-    GH_TOKEN: ghToken,
   } = env;
   if (
     !/^[\w.-]+\/[\w.-]+$/.test(repository ?? '') ||
@@ -119,7 +118,7 @@ export async function publish(
     try {
       const current = JSON.parse(
         await run('gh', ['api', `repos/${repository}/git/ref/heads/main`], {
-          env: { PATH: env.PATH, GH_TOKEN: ghToken },
+          env: githubEnvironment(env),
         })
       ).object?.sha;
       if (!gitSha.test(current ?? '')) throw new Error();

@@ -12,6 +12,15 @@ export async function command(executable, args, options) {
   return (await execute(executable, args, options)).stdout;
 }
 
+export function githubEnvironment(env) {
+  return {
+    PATH: env.PATH,
+    HOME: env.HOME,
+    XDG_STATE_HOME: env.XDG_STATE_HOME,
+    GH_TOKEN: env.GH_TOKEN,
+  };
+}
+
 export function publisherEnvironment(env) {
   return {
     PATH: env.PATH,
