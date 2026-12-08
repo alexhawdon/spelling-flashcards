@@ -873,3 +873,109 @@ test('paused saves receive their own message on the Session screen', async ({ pa
   await expect(sessionButton(page, 'Retry')).toBeHidden();
   await expect(page.getByRole('heading', { name: 'through' })).toBeVisible();
 });
+
+test('restore invalidates a pending retry even if the accepted action is present in the snapshot', async ({
+  request,
+}) => {
+  const storagePath = await mkdtemp(join(tmpdir(), 'spelling-recovery-'));
+  const practicePath = '/api/practice';
+  const recoveryPath = '/api/maintenance/recovery';
+  const activeVersion = crypto.randomUUID();
+  const activeSha = 'a'.repeat(40);
+  const runId = crypto.randomUUID();
+  const accepted = {
+    kind: 'add word',
+    spelling: 'because',
+    promptSentence: '',
+    revision: 'initial',
+    id: crypto.randomUUID(),
+  };
+  const recoveryOptions = { id: activeVersion, tag: activeSha };
+  let worker = await startSharedWorker({ storagePath });
+  const parents = async () => ({ ...(await worker.signIn('parent')), Origin: worker.url });
+  const save = async (action: typeof accepted) =>
+    request.post(worker.url + practicePath + '/actions', {
+      headers: await parents(),
+      data: action,
+    });
+  const read = async () => request.get(worker.url + practicePath, { headers: await parents() });
+
+  try {
+    expect((await save(accepted)).status()).toBe(200);
+    expect((await save(accepted)).status()).toBe(200);
+    const original = await (await read()).json();
+    const unsaved = {
+      ...accepted,
+      spelling: 'between',
+      revision: original.revision,
+      id: crypto.randomUUID(),
+    };
+    await worker.close();
+
+    // Local workerd does not implement hosted PITR. The stored practice represents
+    // the reopened snapshot and KV represents the provider's acknowledged schedule.
+    const databases = await readdir(join(storagePath, 'do'), { recursive: true });
+    const objectId = databases.join('\n').match(/([a-f0-9]{64})\.sqlite(\n|$)/)?.[1];
+    expect(objectId).toBeDefined();
+    worker = await startSharedWorker({
+      storagePath,
+      recovery: { ...recoveryOptions, phase: 'restore' },
+    });
+
+    const recover = async (operation: string, details = {}) =>
+      request.post(worker.url + recoveryPath, {
+        headers: await worker.recoveryHeaders(),
+        data: { operation, objectId, activeVersion, activeSha, ...details },
+      });
+    await worker.seedRecoveryRecord(`recovery:${runId}:return`, {
+      bookmark: 'hosted-return-bookmark',
+      runId,
+      objectId,
+      activeVersion,
+      activeSha,
+      instanceId: crypto.randomUUID(),
+      targetSchemaVersion: 3,
+    });
+
+    const paused = await recover('status');
+    expect(paused.status()).toBe(200);
+    const { instanceId } = await paused.json();
+    expect((await read()).status()).toBe(503);
+    expect((await save(unsaved)).status()).toBe(503);
+    expect((await recover('finalize', { runId, instanceId })).status()).toBe(204);
+    await worker.close();
+
+    worker = await startSharedWorker({
+      storagePath,
+      recovery: { ...recoveryOptions, phase: 'verify' },
+    });
+    const verification = await recover('status');
+    expect(await verification.json()).toMatchObject({
+      phase: 'verify',
+      objectId,
+      finalizedRunId: runId,
+    });
+    expect((await read()).status()).toBe(200);
+    expect((await save(accepted)).status()).toBe(503);
+    await worker.close();
+
+    worker = await startSharedWorker({ storagePath });
+    const restored = await (await read()).json();
+    expect(restored.words).toEqual(original.words);
+    expect(restored.revision).not.toBe(original.revision);
+    expect((await save(accepted)).status()).toBe(409);
+    expect((await save(unsaved)).status()).toBe(409);
+
+    const fresh = { ...unsaved, revision: restored.revision };
+    expect((await save(fresh)).status()).toBe(200);
+    expect((await save(fresh)).status()).toBe(200);
+    const afterSave = await (await read()).json();
+    expect(afterSave.words.map(({ spelling }: { spelling: string }) => spelling)).toEqual([
+      'because',
+      'between',
+    ]);
+  } finally {
+    await worker.close();
+    await rm(storagePath, { recursive: true, force: true });
+  }
+});

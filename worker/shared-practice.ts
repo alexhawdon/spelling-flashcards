@@ -26,11 +26,10 @@ import type {
   WordAction,
 } from '../src/shared-practice-contract';
 import { capturePracticeCheckpoint } from './checkpoint';
+import { PracticeRecovery, practiceSchema, writeGeneration } from './practice-recovery';
+import type { RecoveryBindings } from './recovery';
+import type { RecoveryRequest } from './recovery-contract';
 import { sessionHistoryPage, type SessionHistoryCursor, weeklyReviewPage } from './progress';
-
-export interface SharedPracticeBindings {
-  CHECKPOINT_PHASE?: 'bootstrap' | 'live';
-}
 
 type Session = NonNullable<Practice['session']>;
 type StoredSession = Omit<Session, 'attempts' | 'startedFrom'> & { id: string };
@@ -40,6 +39,7 @@ interface CurrentPractice {
   sessionId: string | null;
   attempts: SharedAttempt[];
   revision: string;
+  generation: string | undefined;
 }
 
 function readCard(value: string | null): Card | null {
@@ -52,9 +52,15 @@ function readCard(value: string | null): Card | null {
   };
 }
 
-export class SharedPractice extends DurableObject<SharedPracticeBindings> {
-  constructor(ctx: DurableObjectState, env: SharedPracticeBindings) {
+export class SharedPractice extends DurableObject<RecoveryBindings> {
+  private readonly recovery?: PracticeRecovery;
+
+  constructor(ctx: DurableObjectState, env: RecoveryBindings) {
     super(ctx, env);
+    if (env.RECOVERY_PHASE) {
+      this.recovery = new PracticeRecovery(ctx, env);
+      return;
+    }
     const { kv, sql } = ctx.storage;
     ctx.storage.transactionSync(() => {
       const version = kv.get<number>('schemaVersion') ?? 0;
@@ -99,7 +105,12 @@ export class SharedPractice extends DurableObject<SharedPracticeBindings> {
     });
   }
 
+  async recover(command: RecoveryRequest) {
+    return (await this.recovery?.run(command)) ?? { status: 'conflict' as const };
+  }
+
   async checkpoint(expectedObjectId: string, requireEmpty: boolean) {
+    if (this.recovery) return;
     const { kv, sql } = this.ctx.storage;
     if (
       requireEmpty &&
@@ -148,8 +159,11 @@ export class SharedPractice extends DurableObject<SharedPracticeBindings> {
         card: readCard(card),
         removed: removed ? (true as const) : undefined,
       }));
+    const generation = writeGeneration(this.ctx.storage);
+    const revision = kv.get<string>('revision') ?? 'initial';
     return {
-      revision: kv.get<string>('revision') ?? 'initial',
+      generation,
+      revision: generation ? `${generation}/${revision}` : revision,
       practice: {
         words,
         session: stored
@@ -201,16 +215,23 @@ export class SharedPractice extends DurableObject<SharedPracticeBindings> {
     };
   }
 
-  read(): SharedPracticeView {
-    return this.view(this.readCurrent(), new Date());
+  private canRead() {
+    return (
+      !this.recovery ||
+      (this.env.RECOVERY_PHASE === 'verify' && practiceSchema(this.ctx.storage) === 3)
+    );
+  }
+
+  read(): SharedPracticeView | undefined {
+    if (this.canRead()) return this.view(this.readCurrent(), new Date());
   }
 
   readSessionHistory(before: SessionHistoryCursor | null) {
-    return sessionHistoryPage(this.ctx.storage.sql, before);
+    if (this.canRead()) return sessionHistoryPage(this.ctx.storage.sql, before);
   }
 
   readWeeklyReviews(timeZone: string, before: string | null) {
-    return weeklyReviewPage(this.ctx.storage.sql, timeZone, before);
+    if (this.canRead()) return weeklyReviewPage(this.ctx.storage.sql, timeZone, before);
   }
 
   private writeSession(id: string, { startedAt, step, undo }: Session) {
@@ -328,22 +349,27 @@ export class SharedPractice extends DurableObject<SharedPracticeBindings> {
   apply(action: SharedAction): SharedActionResult {
     const { kv, sql } = this.ctx.storage;
     return this.ctx.storage.transactionSync(() => {
-      if (this.env.CHECKPOINT_PHASE === 'bootstrap') {
+      if (this.recovery || this.env.CHECKPOINT_PHASE === 'bootstrap') {
         return { status: 'paused', message: 'Shared practice saves are paused.' };
       }
       const current = this.readCurrent();
       const now = new Date();
+      const { revision, practice, sessionId, generation } = current;
+      const conflict = () => ({ status: 'conflict' as const, view: this.view(current, now) });
+      const separator = action.revision.indexOf('/');
+      const actionGeneration = separator === -1 ? undefined : action.revision.slice(0, separator);
+      if (actionGeneration !== generation) return conflict();
+
+      const acceptedId = generation ? `${generation}/${action.id}` : action.id;
       const request = JSON.stringify(action);
       const accepted = sql
-        .exec<{ request: string }>('SELECT request FROM accepted_actions WHERE id = ?', action.id)
+        .exec<{ request: string }>('SELECT request FROM accepted_actions WHERE id = ?', acceptedId)
         .toArray()[0];
       if (accepted) {
         return accepted.request === request
           ? { status: 'saved', view: this.view(current, now) }
           : { status: 'invalid', message: 'That save ID already belongs to another action.' };
       }
-      const { revision, practice, sessionId } = current;
-      const conflict = () => ({ status: 'conflict' as const, view: this.view(current, now) });
       if (action.revision !== revision) return conflict();
 
       try {
@@ -385,7 +411,7 @@ export class SharedPractice extends DurableObject<SharedPracticeBindings> {
         }
         throw error;
       }
-      sql.exec('INSERT INTO accepted_actions (id, request) VALUES (?, ?)', action.id, request);
+      sql.exec('INSERT INTO accepted_actions (id, request) VALUES (?, ?)', acceptedId, request);
       kv.put('revision', crypto.randomUUID());
       return { status: 'saved', view: this.view(this.readCurrent(), now) };
     });

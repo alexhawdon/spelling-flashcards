@@ -17,7 +17,7 @@ const execute = promisify(execFile);
 const cf = fileURLToPath(new URL('../../node_modules/.bin/cf', import.meta.url));
 const count = /^[1-9][0-9]*$/;
 
-async function command(executable, args, options) {
+export async function command(executable, args, options) {
   return (await execute(executable === 'cf' ? cf : executable, args, options)).stdout;
 }
 
@@ -42,7 +42,7 @@ function targetSettings(environment, env) {
   return { ...target, origin };
 }
 
-async function requestCheckpoint(target, request, run, cfEnv, env, details) {
+export async function activeWorkerVersion(target, run, cfEnv) {
   let activeVersion;
   let activeSha;
   try {
@@ -70,6 +70,11 @@ async function requestCheckpoint(target, request, run, cfEnv, env, details) {
     throw new Error('Could not confirm one active Worker version at 100% with a Git SHA tag.');
   }
 
+  return { activeVersion, activeSha };
+}
+
+async function requestCheckpoint(target, request, run, cfEnv, env, details) {
+  const version = await activeWorkerVersion(target, run, cfEnv);
   const response = await request(new URL(checkpointPath, target.origin), {
     method: 'POST',
     redirect: 'manual',
@@ -81,8 +86,7 @@ async function requestCheckpoint(target, request, run, cfEnv, env, details) {
     },
     body: JSON.stringify({
       ...details,
-      activeVersion,
-      activeSha,
+      ...version,
       objectId: env.PRACTICE_OBJECT_ID,
     }),
   }).catch(() => undefined);

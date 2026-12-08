@@ -6,8 +6,10 @@ import {
   weeklyReviewsPath,
 } from '../src/shared-practice-contract';
 import { hasAccess } from './access';
-import { handleCheckpoint, type CheckpointBindings } from './checkpoint';
+import { handleCheckpoint } from './checkpoint';
 import { checkpointPath } from './checkpoint-contract';
+import { handleRecovery, type RecoveryBindings } from './recovery';
+import { recoveryPath } from './recovery-contract';
 import type { SharedPractice } from './shared-practice';
 
 export { SharedPractice } from './shared-practice';
@@ -16,6 +18,11 @@ function json(data: unknown, status = 200, headers?: HeadersInit) {
   const response = Response.json(data, { status, headers });
   response.headers.set('Cache-Control', 'private, no-store');
   return response;
+}
+
+function practiceRead(view: unknown) {
+  if (view !== undefined) return json(view);
+  return json({ message: 'Shared practice is paused for recovery.' }, 503);
 }
 
 function invalid(message: string) {
@@ -85,11 +92,16 @@ async function parseAction(request: Request): Promise<SharedAction | undefined> 
 }
 
 export default {
-  async fetch(request: Request, env: CheckpointBindings, ctx: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, env: RecoveryBindings, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     // Generated types include the legacy assets-only modes alongside this module.
     const namespace = ctx.exports
       .SharedPractice as unknown as DurableObjectNamespace<SharedPractice>;
+    if (url.pathname === recoveryPath) {
+      return handleRecovery(request, env, (command) =>
+        namespace.getByName('practice').recover(command)
+      );
+    }
     if (url.pathname === checkpointPath) {
       return handleCheckpoint(request, env, (id, requireEmpty) =>
         namespace.getByName('practice').checkpoint(id, requireEmpty)
@@ -115,12 +127,12 @@ export default {
     const practice = namespace.getByName('practice');
     if (url.pathname === sessionHistoryPath) {
       const before = url.searchParams.get('before');
-      if (before === null) return json(await practice.readSessionHistory(null));
+      if (before === null) return practiceRead(await practice.readSessionHistory(null));
       const [startedAt, id, extra] = before.split('|');
       if (extra !== undefined || !isInstant(startedAt) || !id || !/^[a-f0-9-]{36}$/i.test(id)) {
         return invalid('Invalid Session history cursor.');
       }
-      return json(await practice.readSessionHistory({ startedAt, id }));
+      return practiceRead(await practice.readSessionHistory({ startedAt, id }));
     }
     if (url.pathname === weeklyReviewsPath) {
       const timeZone = url.searchParams.get('timeZone');
@@ -128,9 +140,9 @@ export default {
       if (!isTimeZone(timeZone) || (before !== null && !isInstant(before))) {
         return invalid('Invalid weekly review calendar or cursor.');
       }
-      return json(await practice.readWeeklyReviews(timeZone, before));
+      return practiceRead(await practice.readWeeklyReviews(timeZone, before));
     }
-    if (request.method === 'GET') return json(await practice.read());
+    if (request.method === 'GET') return practiceRead(await practice.read());
 
     const action = await parseAction(request);
     if (!action)

@@ -145,8 +145,10 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   requireOutput(
     directory &&
       (preview ||
-        ['production', 'production-bootstrap', 'rehearsal', 'rehearsal-bootstrap'].includes(
-          environment
+        ['production', 'rehearsal'].some((target) =>
+          ['', '-bootstrap', '-recovery', '-recovery-verify'].some(
+            (suffix) => environment === `${target}${suffix}`
+          )
         )),
     'expected a directory and target'
   );
