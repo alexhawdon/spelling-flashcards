@@ -2,7 +2,13 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { expect, type Page, test as base } from '@playwright/test';
+import {
+  type BrowserContext,
+  expect,
+  type Page,
+  type Request,
+  test as base,
+} from '@playwright/test';
 import { createEmptyCard, fsrs, Rating } from 'ts-fsrs';
 import { startSharedWorker } from '../bin/local-shared-worker';
 import { addWord } from './word-list-actions';
@@ -226,7 +232,7 @@ test('a mark, its next review and Undo follow the Session to another browser', a
   }
 });
 
-async function pauseNextSave(page: Page) {
+async function pauseNextRequest(target: Page | BrowserContext, url: string) {
   let received: () => void;
   let release: () => void;
   const requested = new Promise<void>((resolve) => {
@@ -235,8 +241,8 @@ async function pauseNextSave(page: Page) {
   const paused = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route(
-    '**/api/practice/actions',
+  await target.route(
+    url,
     async (route) => {
       received();
       await paused;
@@ -245,6 +251,10 @@ async function pauseNextSave(page: Page) {
     { times: 1 }
   );
   return { requested, resume: () => release() };
+}
+
+function pauseNextSave(page: Page) {
+  return pauseNextRequest(page, '**/api/practice/actions');
 }
 
 test('either parent can finish the original Session once and see its result', async ({
@@ -527,4 +537,339 @@ test('foreground refresh keeps a revealed Word until the parent reviews current 
   } finally {
     await otherParent.close();
   }
+});
+
+type ResponseLoss = 'before commit' | 'after commit';
+const actionRoute = '**/api/practice/actions';
+
+function sessionButton(page: Page, name: string) {
+  return page.getByRole('button', { name, exact: true });
+}
+
+async function interruptSessionSave(page: Page, button: string, loss: ResponseLoss) {
+  await expect(sessionButton(page, button)).toBeVisible();
+  const request = page.waitForRequest(actionRoute);
+  await page.route(
+    actionRoute,
+    async (route) => {
+      if (loss === 'after commit') expect((await route.fetch()).ok()).toBe(true);
+      await route.abort();
+    },
+    { times: 1 }
+  );
+  await sessionButton(page, button).click();
+  await expect(page.getByText(/The practice save could not be confirmed/)).toBeVisible();
+  await expect(sessionButton(page, 'Retry')).toBeEnabled();
+  await expect(sessionButton(page, button)).toBeDisabled();
+  const original = (await request).postData();
+  expect(original).not.toBeNull();
+  return original;
+}
+
+async function retryInterruptedSave(page: Page, original: string | null) {
+  const retry = sessionButton(page, 'Retry');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(retry).toBeVisible();
+
+  const requests: (string | null)[] = [];
+  const recordRequest = (request: Request) => {
+    if (new URL(request.url()).pathname === '/api/practice/actions') {
+      requests.push(request.postData());
+    }
+  };
+  page.on('request', recordRequest);
+  const paused = await pauseNextSave(page);
+  await retry.evaluate((button: HTMLButtonElement) => {
+    button.click();
+    button.click();
+  });
+  try {
+    await paused.requested;
+    await expect(retry).toBeDisabled();
+  } finally {
+    paused.resume();
+  }
+  await expect(retry).toBeHidden();
+  page.off('request', recordRequest);
+  expect(requests).toEqual([original]);
+}
+
+function sessionHistory(page: Page) {
+  return page.getByRole('region', { name: 'Session history' }).getByRole('listitem');
+}
+
+const saveConfirmed = 'The original save was confirmed.';
+
+for (const loss of ['before commit', 'after commit'] as const) {
+  const committed = loss === 'after commit';
+
+  test(`Retry resolves a mark lost ${loss} after the other parent marks`, async ({
+    page,
+    browser,
+    worker,
+  }) => {
+    await page.context().setExtraHTTPHeaders(await worker.signIn('first-parent'));
+    await page.goto(worker.url);
+    await addWord(page, 'through');
+    await addWord(page, 'thought');
+    await sessionButton(page, 'Start session').click();
+    await expect(page.getByRole('heading', { name: 'through' })).toBeVisible();
+
+    const other = await browser.newContext({
+      extraHTTPHeaders: await worker.signIn('second-parent'),
+    });
+    const refresh = await pauseNextRequest(page.context(), '**/api/practice');
+    try {
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await refresh.requested;
+      const original = await interruptSessionSave(page, 'Incorrect', loss);
+
+      const otherPage = await other.newPage();
+      await otherPage.goto(worker.url);
+      await sessionButton(otherPage, 'Resume session').click();
+      await expect(
+        otherPage.getByRole('heading', { name: committed ? 'thought' : 'through' })
+      ).toBeVisible();
+      await sessionButton(otherPage, 'Correct').click();
+      await expect(
+        otherPage.getByRole('heading', { name: committed ? 'All caught up' : 'thought' })
+      ).toBeVisible();
+
+      const refreshed = page.waitForResponse('**/api/practice');
+      refresh.resume();
+      await refreshed;
+      await retryInterruptedSave(page, original);
+      if (committed) {
+        await expect(page.getByText(saveConfirmed)).toBeVisible();
+        await expect(page.getByText('1 of 2 correct')).toBeVisible();
+      } else {
+        await expect(page.getByText('Practice changed on another device.')).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'through' })).toBeVisible();
+        await sessionButton(page, 'Review latest practice').click();
+        await expect(page.getByRole('heading', { name: 'thought' })).toBeVisible();
+      }
+
+      await sessionButton(page, 'Finish session').click();
+      await sessionButton(page, 'Progress').click();
+      await expect(sessionHistory(page)).toHaveText([
+        committed ? /1 of 2 correct/ : /1 of 1 correct/,
+      ]);
+    } finally {
+      refresh.resume();
+      await other.close();
+    }
+  });
+
+  test(`Retry resolves Undo lost ${loss} after the other parent marks`, async ({
+    page,
+    browser,
+    worker,
+  }) => {
+    await page.context().setExtraHTTPHeaders(await worker.signIn('first-parent'));
+    await page.goto(worker.url);
+    await addWord(page, 'through');
+    await addWord(page, 'thought');
+    await sessionButton(page, 'Start session').click();
+    await sessionButton(page, 'Correct').click();
+    await expect(page.getByRole('heading', { name: 'thought' })).toBeVisible();
+    const original = await interruptSessionSave(page, 'Undo', loss);
+
+    const other = await browser.newContext({
+      extraHTTPHeaders: await worker.signIn('second-parent'),
+    });
+    try {
+      const otherPage = await other.newPage();
+      await otherPage.goto(worker.url);
+      await sessionButton(otherPage, 'Resume session').click();
+      await expect(
+        otherPage.getByRole('heading', { name: committed ? 'through' : 'thought' })
+      ).toBeVisible();
+      await sessionButton(otherPage, 'Incorrect').click();
+      await expect(
+        otherPage.getByRole('heading', { name: committed ? 'thought' : 'All caught up' })
+      ).toBeVisible();
+      if (committed) {
+        await sessionButton(otherPage, 'Finish session').click();
+        await expect(otherPage.getByRole('region', { name: 'Last session' })).toHaveText(
+          /0 of 1 correct/
+        );
+      }
+
+      await retryInterruptedSave(page, original);
+      if (committed) {
+        await expect(page.getByText(saveConfirmed)).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Word list' })).toBeVisible();
+        await expect(sessionButton(page, 'Word list')).toHaveAttribute('aria-current', 'page');
+      } else {
+        await expect(page.getByText('Practice changed on another device.')).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'thought' })).toBeVisible();
+        await sessionButton(page, 'Review latest practice').click();
+        await expect(page.getByText('1 of 2 correct')).toBeVisible();
+        await sessionButton(page, 'Finish session').click();
+      }
+
+      await sessionButton(page, 'Progress').click();
+      await expect(sessionHistory(page)).toHaveText([
+        committed ? /0 of 1 correct/ : /1 of 2 correct/,
+      ]);
+    } finally {
+      await other.close();
+    }
+  });
+
+  test(`Retry resolves Finish lost ${loss} after the other parent saves`, async ({
+    page,
+    browser,
+    worker,
+  }) => {
+    await page.context().setExtraHTTPHeaders(await worker.signIn('first-parent'));
+    await page.goto(worker.url);
+    await addWord(page, 'through');
+    await addWord(page, 'thought');
+    await addWord(page, 'though');
+    await sessionButton(page, 'Progress').click();
+    await sessionButton(page, 'Practice').click();
+    await sessionButton(page, 'Correct').click();
+    await expect(page.getByRole('heading', { name: 'thought' })).toBeVisible();
+    const original = await interruptSessionSave(page, 'Finish session', loss);
+
+    const other = await browser.newContext({
+      extraHTTPHeaders: await worker.signIn('second-parent'),
+    });
+    try {
+      const otherPage = await other.newPage();
+      await otherPage.goto(worker.url);
+      await sessionButton(otherPage, committed ? 'Start session' : 'Resume session').click();
+      await expect(otherPage.getByRole('heading', { name: 'thought' })).toBeVisible();
+      await sessionButton(otherPage, 'Incorrect').click();
+      await expect(otherPage.getByRole('heading', { name: 'though' })).toBeVisible();
+
+      await retryInterruptedSave(page, original);
+      if (committed) {
+        await expect(page.getByText(saveConfirmed)).toBeVisible();
+        await expect(sessionHistory(page)).toHaveText([/1 of 1 correct/]);
+        await sessionButton(page, 'Practice').click();
+      } else {
+        await expect(page.getByText('Practice changed on another device.')).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'thought' })).toBeVisible();
+        await sessionButton(page, 'Review latest practice').click();
+      }
+      await expect(page.getByRole('heading', { name: 'though' })).toBeVisible();
+      await sessionButton(page, 'Finish session').click();
+      await expect(sessionHistory(page)).toHaveText(
+        committed ? [/0 of 1 correct/, /1 of 1 correct/] : [/1 of 2 correct/]
+      );
+    } finally {
+      await other.close();
+    }
+  });
+}
+
+test('Retry applies an interrupted mark once while its original prompt is current', async ({
+  page,
+  worker,
+}) => {
+  await page.context().setExtraHTTPHeaders(await worker.signIn('first-parent'));
+  await page.goto(worker.url);
+  await addWord(page, 'through');
+  await sessionButton(page, 'Start session').click();
+  await expect(page.getByRole('heading', { name: 'through' })).toBeVisible();
+
+  const original = await interruptSessionSave(page, 'Correct', 'before commit');
+  await retryInterruptedSave(page, original);
+  await expect(page.getByText(saveConfirmed)).toBeVisible();
+  await expect(page.getByText('1 of 1 correct')).toBeVisible();
+});
+
+test('leaving or reloading an interrupted Session discards Retry and reads committed practice', async ({
+  page,
+  worker,
+}) => {
+  await page.context().setExtraHTTPHeaders(await worker.signIn('first-parent'));
+  await page.goto(worker.url);
+  await addWord(page, 'through');
+  await addWord(page, 'thought');
+  await sessionButton(page, 'Start session').click();
+  await interruptSessionSave(page, 'Correct', 'before commit');
+  await sessionButton(page, 'Progress').click();
+  await expect(sessionButton(page, 'Retry')).toBeHidden();
+  await sessionButton(page, 'Practice').click();
+  await expect(page.getByRole('heading', { name: 'through' })).toBeVisible();
+  await expect(sessionButton(page, 'Retry')).toBeHidden();
+
+  await interruptSessionSave(page, 'Correct', 'after commit');
+  const saves: unknown[] = [];
+  const recordSave = (request: Request) => {
+    if (new URL(request.url()).pathname === '/api/practice/actions') {
+      saves.push(request.postDataJSON());
+    }
+  };
+  page.on('request', recordSave);
+  await page.reload();
+  await expect(sessionButton(page, 'Resume session')).toBeVisible();
+  await expect(sessionButton(page, 'Retry')).toBeHidden();
+  expect(saves).toHaveLength(0);
+  page.off('request', recordSave);
+  await sessionButton(page, 'Resume session').click();
+  await expect(page.getByRole('heading', { name: 'thought' })).toBeVisible();
+  await sessionButton(page, 'Finish session').click();
+  await expect(page.getByRole('region', { name: 'Last session' })).toHaveText(/1 of 1 correct/);
+});
+
+test('an expired sign-in on Retry requests sign-in again', async ({ page, worker }) => {
+  await page.context().setExtraHTTPHeaders(await worker.signIn('first-parent'));
+  await page.goto(worker.url);
+  await addWord(page, 'through');
+  await sessionButton(page, 'Start session').click();
+  await interruptSessionSave(page, 'Correct', 'before commit');
+
+  await page
+    .context()
+    .setExtraHTTPHeaders(await worker.signIn('first-parent', worker.audience, '0s'));
+  await sessionButton(page, 'Retry').click();
+  await expect(page.getByText('Sign in again to use shared practice.')).toBeVisible();
+  await expect(sessionButton(page, 'Retry')).toBeHidden();
+  await expect(page.getByRole('heading', { name: 'through' })).toBeVisible();
+});
+
+test('the Worker rejects a Session save ID already used for a different action', async ({
+  page,
+  worker,
+}) => {
+  await page.context().setExtraHTTPHeaders(await worker.signIn('first-parent'));
+  await page.goto(worker.url);
+  await addWord(page, 'through');
+  const opening = page.waitForRequest(actionRoute);
+  await sessionButton(page, 'Start session').click();
+  const { id } = (await opening).postDataJSON();
+  await interruptSessionSave(page, 'Correct', 'before commit');
+
+  await page.route(
+    actionRoute,
+    (route) => route.continue({ postData: { ...route.request().postDataJSON(), id } }),
+    { times: 1 }
+  );
+  await sessionButton(page, 'Retry').click();
+  await expect(page.getByText('That save ID already belongs to another action.')).toBeVisible();
+  await expect(sessionButton(page, 'Retry')).toBeHidden();
+  await expect(page.getByRole('heading', { name: 'through' })).toBeVisible();
+});
+
+test('paused saves receive their own message on the Session screen', async ({ page, worker }) => {
+  await page.context().setExtraHTTPHeaders(await worker.signIn('first-parent'));
+  await page.goto(worker.url);
+  await addWord(page, 'through');
+  await sessionButton(page, 'Start session').click();
+  await expect(page.getByRole('heading', { name: 'through' })).toBeVisible();
+  const message = 'Shared practice saves are paused.';
+  await page.route(
+    actionRoute,
+    (route) => route.fulfill({ status: 503, json: { status: 'paused', message } }),
+    { times: 1 }
+  );
+
+  await sessionButton(page, 'Correct').click();
+  await expect(page.getByText(message)).toBeVisible();
+  await expect(sessionButton(page, 'Retry')).toBeHidden();
+  await expect(page.getByRole('heading', { name: 'through' })).toBeVisible();
 });

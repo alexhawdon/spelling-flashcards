@@ -26,6 +26,7 @@ import {
   saveSharedAction,
 } from './shared-practice';
 import {
+  type SharedActionResult,
   type SharedPracticeView,
   type SharedProgressPage,
   type SharedSessionAction,
@@ -79,6 +80,7 @@ let sharedReveal = false;
 let sharedSessionStart: SessionStartView = 'word list';
 let currentWordDraft: (() => WordDraft) | undefined;
 let staleSharedView: SharedPracticeView | undefined;
+let pendingSharedSessionAction: SharedSessionAction | undefined;
 let refreshing = false;
 
 function find<T extends Element>(selector: string, root: ParentNode = app): T {
@@ -189,9 +191,12 @@ function openSession() {
 
 function openParentView(destination: SessionStartView) {
   if (saving || view === destination) return;
+  const leftPendingSessionSave = pendingSharedSessionAction !== undefined;
+  pendingSharedSessionAction = undefined;
   view = destination;
   if (staleSharedView) renderSharedPractice(staleSharedView, 'h1');
   else render('h1');
+  if (leftPendingSessionSave) void refreshSharedPractice();
 }
 
 function resultText(correct: number, total: number) {
@@ -210,13 +215,20 @@ function renderSharedPractice(next: SharedPracticeView, focus?: string, wordDraf
   render(focus, wordDraft);
 }
 
-function showSharedConflict() {
-  showError('Practice changed on another device.');
+function updateSharedSessionControls() {
+  const saveLocked = Boolean(pendingSharedSessionAction || staleSharedView);
   for (const button of app.querySelectorAll<HTMLButtonElement>(
     '#correct, #incorrect, #undo, #finish'
   )) {
-    button.disabled = true;
+    button.disabled = saveLocked;
   }
+  const reveal = app.querySelector<HTMLButtonElement>('#reveal');
+  if (reveal) reveal.disabled = Boolean(pendingSharedSessionAction);
+}
+
+function showSharedConflict() {
+  showError('Practice changed on another device.');
+  updateSharedSessionControls();
   if (app.querySelector('#review-latest-practice')) return;
   const review = document.createElement('button');
   review.id = 'review-latest-practice';
@@ -232,7 +244,14 @@ function showSharedConflict() {
 }
 
 async function refreshSharedPractice() {
-  if (!sharedView || saving || refreshing || app.querySelector('#retry-save')) return;
+  if (
+    !sharedView ||
+    saving ||
+    refreshing ||
+    pendingSharedSessionAction ||
+    app.querySelector('#retry-save')
+  )
+    return;
   const visible = sharedView;
   const pending = staleSharedView;
   refreshing = true;
@@ -240,6 +259,7 @@ async function refreshSharedPractice() {
     const latest = await readSharedPractice();
     if (
       saving ||
+      pendingSharedSessionAction ||
       sharedView !== visible ||
       staleSharedView !== pending ||
       latest.revision === visible.revision
@@ -254,6 +274,7 @@ async function refreshSharedPractice() {
   } catch (error) {
     if (
       !saving &&
+      !pendingSharedSessionAction &&
       sharedView === visible &&
       (error instanceof SignInRequired || error instanceof PracticeForbidden)
     ) {
@@ -304,29 +325,64 @@ async function openSharedSession(startedFrom: SessionStartView) {
 }
 
 async function saveSharedSessionAction(action: SharedSessionAction) {
-  if (saving || staleSharedView) return;
+  if (
+    saving ||
+    staleSharedView ||
+    (pendingSharedSessionAction && pendingSharedSessionAction !== action)
+  )
+    return;
+
+  const retry = app.querySelector<HTMLButtonElement>('#retry-save');
+  const retrying = pendingSharedSessionAction === action;
+  pendingSharedSessionAction = action;
   saving = true;
+  if (retry) retry.disabled = true;
+  app.querySelector('#save-confirmation')?.remove();
+  showError('');
+  updateSharedSessionControls();
+
+  let result: SharedActionResult;
   try {
-    const result = await saveSharedAction(action);
-    if (result.status === 'invalid' || result.status === 'paused') {
-      showError(result.message);
-    } else if (result.status === 'conflict') {
-      staleSharedView = result.view;
-      showSharedConflict();
-    } else {
-      const focus =
-        action.kind === 'finish' &&
-        sharedSessionStart === 'progress' &&
-        sharedView?.session?.attempts.length
-          ? '#session-history-heading'
-          : 'h1';
-      if (action.kind === 'finish') view = sharedSessionStart;
-      renderSharedPractice(result.view, focus);
-    }
+    result = await saveSharedAction(action);
   } catch (error) {
-    showSharedError(error, 'The practice save could not be confirmed. Check your connection.');
+    if (error instanceof SignInRequired || error instanceof PracticeForbidden) {
+      pendingSharedSessionAction = undefined;
+      retry?.remove();
+      updateSharedSessionControls();
+      showSharedError(error, '');
+    } else {
+      showError('The practice save could not be confirmed. Retry to check the original save.');
+      showRetry(retry, () => void saveSharedSessionAction(action));
+    }
+    return;
   } finally {
     saving = false;
+  }
+
+  pendingSharedSessionAction = undefined;
+  retry?.remove();
+  if (result.status === 'invalid' || result.status === 'paused') {
+    updateSharedSessionControls();
+    showError(result.message);
+  } else if (result.status === 'conflict') {
+    staleSharedView = result.view;
+    showSharedConflict();
+  } else {
+    const focus =
+      action.kind === 'finish' &&
+      sharedSessionStart === 'progress' &&
+      sharedView?.session?.attempts.length
+        ? '#session-history-heading'
+        : 'h1';
+    if (action.kind === 'finish' || !result.view.session) view = sharedSessionStart;
+    renderSharedPractice(result.view, focus);
+    if (retrying) {
+      const status = document.createElement('p');
+      status.id = 'save-confirmation';
+      status.setAttribute('role', 'status');
+      find('#save-error').after(status);
+      status.textContent = 'The original save was confirmed.';
+    }
   }
 }
 
