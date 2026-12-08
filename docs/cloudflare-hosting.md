@@ -1,6 +1,6 @@
 # Private Cloudflare hosting
 
-Spelling Flashcards uses Workers Static Assets and Cloudflare Access on the Free plans. The legacy production deployment stores practice in IndexedDB. The shared Worker uses a SQLite Durable Object on the same production address. Use synthetic Words in previews and in the disposable rehearsal.
+Spelling Flashcards uses Cloudflare Workers and Access on the Free plans. The shared Worker uses a SQLite-backed Durable Object on the existing production address. Practice begins empty when the maintainer launches the shared Worker. Use synthetic Words in Previews and in the disposable rehearsal.
 
 ## Bootstrap the account
 
@@ -47,24 +47,47 @@ Record the Git SHA and the Cloudflare version printed by the CLI, then verify th
 3. Under **Settings → Actions → Policies**, scope an active event policy to `.github/workflows/cloudflare-previews.yml` and allow `workflow_run`, `workflow_dispatch`, `pull_request_target`, and `schedule`. GitHub blocks `pull_request_target` by default on public repositories. The cleanup handler uses the exception to run trusted code from `main` when a PR targeting `main` closes, even if it has conflicts. [GitHub event policies](https://docs.github.com/en/actions/how-tos/administer/control-workflow-execution#restrict-events)
 4. Finish the [shared production bootstrap](#bootstrap-shared-production) before starting automated shared releases. After the first shared publish, check that **Project checks**, **Browser tests**, and **Publish production** pass. The publish job records the full Git SHA and Cloudflare version ID, and Cloudflare records the Git SHA as the version tag.
 
-## Verify the rollout
+## Publish, reset, and retire PR Previews
 
-- Visit production on both parents' devices, sign in with their approved addresses, and add a Word, complete a Session, and check progress. Confirm practice persists when revisiting the address in the same browser. Confirm the global and application sessions are both set to one month.
-- Take a real static asset path from the signed-in page's network panel. Repeat the signed-out and unlisted-address checks against the page and that asset in production and on both kinds of PR preview URL. Test the disabled primary URL of the preview Worker and confirm production Version URLs remain disabled.
-- Open two same-repository PRs targeting `main`. Check that each gets one preview comment and that the URLs have independent IndexedDB data in the same browser. Push an update to one PR and check its stable URL and updated comment SHA against CI's actual checkout. The stable URL, deployment ID, and individual deployment URLs are in the preview job summary. Save the deployment URLs from each publish so you can check teardown of older deployments too. Check a fork and a Dependabot PR for ordinary CI with no hosted preview. Close one test PR without merging and merge the other. Confirm that both stable URLs and the saved deployment URLs have stopped serving app content, including in an already signed-in browser.
-- Compare the active production version and SHA against the checked merge. Confirm a failed check leaves the previous version active. After a newer successful release, rerun an older `main` workflow whose artifact is still available and confirm its publish job skips the stale SHA. Once two good app releases exist, follow the rollback exercise below.
+Successful CI for an eligible open PR targeting `main` publishes a private Preview named `pr-<number>`. The workflow uses trusted `main` tooling. It pins the CI run, run attempt, and artifact ID, rechecks the PR head and base under the PR's publication lock, and validates the isolated Build Output before upload. The PR comment shows the stable URL and checked merge SHA. The publish job summary also records the Preview ID, active deployment ID, and deployment URL. Ordinary updates keep the Preview's storage and stable URL. An older deployment link serves its own code against the same Preview storage while the deployment remains available. [Cloudflare Preview URLs](https://developers.cloudflare.com/workers/previews/#urls) · [Storage isolation](https://developers.cloudflare.com/workers/previews/resources/#durable-objects)
 
-## Retry cleanup or recover a release
+Use **Actions → Cloudflare previews → Run workflow** on `main`. Choose the operation and supply the pull request number.
 
-The daily run at 03:23 UTC catches closed PRs whose close event missed cleanup, including PRs retargeted away from `main`. To retry a specific cleanup immediately, open **Actions → Cloudflare previews → Run workflow**, select `main`, and enter the closed PR number. The job checks current PR state and deletes only `pr-<number>` and its deployments. An already absent Preview is a successful retry. Check the saved stable and deployment URLs and confirm another PR's preview still works.
+| Operation | Additional inputs | When to use it |
+| --- | --- | --- |
+| `publish` | ID of a successful CI run checking the current PR revision | Retry or publish the checked build while retaining synthetic practice. |
+| `reset` | ID of the successful current PR CI run and the existing Preview ID | Deliberately retire synthetic practice for an incompatible change. The checked replacement uses the same stable name and starts empty. |
+| `cleanup` | The pull request number is sufficient | Retry cleanup after closing a PR. The daily 03:23 UTC sweep also catches missed close events. |
 
-If preview publish fails after Cloudflare creates a deployment, check the named Preview under **Workers & Pages → spelling-flashcards-preview** and fix the workflow error. For an open PR, rerun CI for its current head to republish and update the comment. For a closed PR, run cleanup from `main`.
+Find the numeric CI run ID in its GitHub Actions URL. Find the existing Preview ID in the last successful publish summary or Cloudflare's Preview details. Publish, reset, and cleanup share the concurrency group for that PR. Reset checks the new artifact before retiring the supplied ID. A retry with that same ID preserves a replacement already serving the checked revision. Cleanup rechecks that the PR is closed before deleting the named Preview. Cloudflare retires that Preview's stable and deployment links and removes its automatically provisioned namespace. [GitHub concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency) · [Cloudflare Preview storage lifecycle](https://developers.cloudflare.com/workers/previews/resources/#durable-objects)
 
-If a publish fails, open **Workers & Pages → spelling-flashcards → Deployments** before retrying. Read the version receiving traffic in the latest deployment and open its version details to find the Git SHA tag. Compare the tag with the full commit SHA for the Actions run and check the version ID against the publish job summary if available. If the run's SHA is active at 100%, the release went live.
+### Reconcile an interrupted publish
 
-If the run's SHA is absent from the active deployment and is still the head of `main`, resolve the error and rerun the failed jobs. If the seven-day artifact retention period has passed, rerun all jobs so GitHub rebuilds and tests the artifact before publishing it.
+- **Preview.** Inspect the named Preview and its active deployment. The publisher confirms the active deployment by matching its creation timestamp to the Preview's deployment timestamp, then comparing the deployment's Git SHA annotation to the checked merge SHA. Rerun the trusted workflow for the still-current build or dispatch `publish` with its CI run ID. A prior successful upload is reported with its existing deployment ID. For an interrupted reset, rerun with the same original Preview ID. After the seven-day artifact retention period, rerun CI to produce and test a fresh artifact.
+- **Production.** In **Workers & Pages → spelling-flashcards → Deployments**, find the version serving 100% and read its Git SHA tag, version ID, and version message. A checked live release uses the message `shared-production run <CI run ID>`. The paused bootstrap uses `shared-production-bootstrap` and can carry the same SHA. The publisher checks the active identity before retrying. Rerun the failed jobs only for the current `main` SHA. If the artifact has expired, rerun all jobs to produce and test a fresh artifact. For a bad release already serving traffic, use the [shared practice recovery procedure](#recover-shared-production-practice).
 
-### Roll back a legacy release
+## Rehearse before shared launch
+
+Use two eligible same-repository PRs and the [disposable production equivalent](#rehearse-the-checkpoint-gate). Use checked artifacts and scoped Worker publisher tokens. Keep a dated record with CI run IDs, checked SHAs, active version or deployment IDs, namespace identities, and these outcomes.
+
+1. Use both parent sign-ins in separate browsers in each environment. Give each environment a distinct synthetic Word. Add and edit Words, hand off an unfinished Session, mark an Attempt, and verify its review schedule and Progress. Check that editing, removing, and restoring a previously practised spelling preserves older results. Check that each environment shows its own marker.
+2. For the stable rehearsal host and both kinds of Preview URL, check the page, a real static asset, and practice reads and writes while signed out and with an unlisted identity. Check an expired session and an assertion for the wrong audience against practice reads and writes. Record separately where Cloudflare Access rejects the request and where the Worker rejects it. Keep Access assertions and service credentials private. Confirm the preview Worker's primary hostname and the rehearsal Worker's Version URLs are disabled.
+3. Publish a checked update to one PR. Confirm the stable URL and namespace are unchanged, the current deployment changes, and a saved older deployment link can read the same synthetic practice. Use `reset` on one open PR. Verify the replacement's namespace is empty and all saved deployment URLs for the retired Preview stop serving the app. Close the other PR and verify the stable and saved deployment URLs retire in a signed-in browser. Reopen and publish a checked build under the same name, then verify its new store is empty and the other environments retain their data.
+4. Complete the [checkpoint gate rehearsal](#rehearse-the-checkpoint-gate) and [recovery rehearsal](#record-the-disposable-rehearsal). Include a failed checkpoint that leaves the same active version, write pause, restore and return bookmark, stale-action rejection, and a fresh save after reopening.
+5. Record successful project, hosting, legacy browser, and shared browser checks. Hand the checked release to the maintainer for review. Proceed to the [empty production bootstrap](#bootstrap-shared-production) after the hosted checks pass.
+
+### Hosted rehearsal evidence
+
+| Check | Outcome |
+| --- | --- |
+| Checked prebuilt Preview publish and storage isolation | Verified with two temporary named Previews, `rehearsal-41-a` and `rehearsal-41-b`, at checked merge SHA `e90786660ba232680f9e1d4684e89bd3ae88bc26` from CI run `48022746290`. The scoped Editor token created deployments `cb09ac67-eab0-4066-aeef-d75999748714` and `6ee3f68e-19d6-469a-b0f6-35ee8f1973f5` with distinct SQLite namespaces. |
+| Shared practice in one Preview | Both parents signed in separately and added Words in Preview A. Both Words were visible to the first parent and Preview B stayed empty. The parents handed off an unfinished Session after an ordinary update of A. |
+| Ordinary update and active deployment lookup | Preview A retained its namespace and stable link when updated to deployment `09a2264b-69f9-4b83-a9a5-607f05f202f4` from checked SHA `20fb5a9c3012296277e52153da97910f629f0ca1`. The deployed timestamp identified the active deployment. The trusted publisher separately reconciled the existing deployment `a4322ead-bc67-4ab9-aaed-7396eb133dea` of PR #51 at checked SHA `fecc08546c9a42c3099c6be3aa9e27a9c9c2bd35` without creating another deployment. |
+| Signed-out access | Page, manifest, and practice API redirected to Access on both stable and deployment URLs of the two temporary Previews. Unlisted, expired, and wrong-audience behavior remains to be verified for shared hosted builds. |
+| Complete parent and data checks, reset and teardown | Pending completion of the exercises above across two named PR Previews and the disposable production equivalent. |
+| Disposable checkpoint and restore | The disposable Worker, separate checkpoint KV, and parent and maintenance Access applications were provisioned. Build validation, prebuilt dry-runs, and browser checks used the disposable build configuration. Hosted checkpoint and point-in-time restore, including reversal, remain release gates. |
+
+## Roll back a legacy release
 
 1. In **Deployments**, record the active version ID and Git SHA. Find a previously verified app release by its version ID and SHA. Open that version's menu and select **Rollback**. [Dashboard rollback](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/#via-the-cloudflare-dashboard)
 2. Confirm the new deployment sends 100% of traffic to the selected version and that its Git SHA matches the intended release. In a signed-out browser, request the production page and a static asset from that release. Confirm both redirect to Access. Sign in with an approved address and reload the app from the stable production URL.
@@ -91,7 +114,7 @@ Provision these resources as the account owner before deploying a shared product
 
 ### Bootstrap shared production
 
-Use this procedure once at the scheduled shared launch, when the legacy assets-only Worker is active and the new shared store should be empty. Check that production publishing is disabled and any already queued production publication has finished before deploying.
+Use this procedure once at the scheduled shared launch, when the legacy assets-only Worker is active and the new shared store should be empty. Make sure the maintainer has reviewed the checked release and the hosted rehearsal has passed. Record the active legacy version ID and release SHA. Check that production publishing is disabled and any queued production publication has finished.
 
 1. Check out the reviewed full Git SHA with passing project checks and browser tests. Export the six local build settings from the table and use that checkout to build and validate the paused artifact. Copy the whole checked output to an isolated directory for deployment.
 
@@ -107,11 +130,12 @@ Use this procedure once at the scheduled shared launch, when the legacy assets-o
    node .github/scripts/validate-build.mjs "$stage" production-bootstrap
    (
      cd "$stage"
-     "$checkout/node_modules/.bin/cf" deploy --prebuilt --mode shared-production-bootstrap --no-provision --tag "$revision" --dry-run
+     "$checkout/node_modules/.bin/cf" deploy --prebuilt --mode shared-production-bootstrap \
+       --no-provision --tag "$revision" --message shared-production-bootstrap --dry-run
    )
    ```
 
-2. Verify the parent and checkpoint Access policies, set the scoped `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, and deploy the same isolated artifact with the same command and arguments, omitting `--dry-run`. Confirm the expected Git SHA tag and a single version serving 100% of traffic. Sign in as a parent and warm the shared store with `GET /api/practice`. Its Word list, latest completed Session, and unfinished Session should be empty. Attempt a save and confirm that the server returns HTTP 503 and a subsequent read stays empty.
+2. Verify the parent and checkpoint Access policies, set the scoped `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, and deploy the same isolated artifact with the same command and arguments, omitting `--dry-run`. Confirm the expected Git SHA tag, the `shared-production-bootstrap` version message, and a single version serving 100% of traffic. Record its version ID. Sign in as a parent and warm the shared store with `GET /api/practice`. Its Word list, latest completed Session, and unfinished Session should be empty. Attempt a save and confirm that the server returns HTTP 503 and a subsequent read stays empty.
 3. With the account owner's credentials, use `cf durable-objects namespaces list` to find the SQLite `SharedPractice` namespace owned by `spelling-flashcards`. Run `cf durable-objects namespaces objects list --namespace-id "$namespace_id"` and confirm the identity of the sole practice object. Allow the list to catch up after the first read. Save the object ID as the `CLOUDFLARE_PRODUCTION_PRACTICE_OBJECT_ID` environment variable.
 4. From the checkout, keep the build settings and supply `CLOUDFLARE_ACCOUNT_ID`, the scoped `CLOUDFLARE_API_TOKEN`, the checkpoint service secret as `CHECKPOINT_CLIENT_SECRET`, the stable production HTTPS origin as `WORKER_ORIGIN`, and the pinned `PRACTICE_OBJECT_ID`. Capture the baseline explicitly.
 
@@ -120,7 +144,7 @@ Use this procedure once at the scheduled shared launch, when the legacy assets-o
    ```
 
    The command succeeds after the paused Worker verifies the expected version, object identity, and empty store and saves the baseline. Confirm the record privately in KV. A baseline uses the key `checkpoint:baseline:<active-version-id>`.
-5. Enable the `SHARED_PRACTICE_RELEASES_ENABLED` repository variable by setting it to `true`, then run CI for the current `main` revision. The routine gate sees the saved baseline, saves a separate checkpoint for that release, and deploys the checked Worker that accepts saves. If the gate encounters a recently cached missing baseline, wait for KV propagation and rerun the current CI run. Verify both parents can reach the same shared store before accepting real practice.
+5. Enable the `SHARED_PRACTICE_RELEASES_ENABLED` repository variable by setting it to `true`, then start **CI → Run workflow** on the reviewed current `main` SHA. CI builds and browser-tests the live production artifact. The production job sees the saved baseline, saves a release checkpoint, and publishes the checked artifact. If the gate encounters a recently cached missing baseline, wait for KV propagation and rerun the publish job for the still-current revision. Confirm one version at 100%, with the checked SHA, message `shared-production run <CI run ID>`, and the version ID reported by the publish job. This ID must differ from the paused bootstrap's. Check signed-out protection and have both parents sign in and read the same empty store before starting real practice.
 
 ### Inspect a checkpoint independently
 
@@ -138,7 +162,7 @@ npm exec --no -- cf kv keys get "$key" --namespace-id "$checkpoint_namespace_id"
 
 Use a disposable Worker named `spelling-flashcards-rehearsal`, with independently scoped publisher and service credentials, its own parent Access application, checkpoint Access application, and private KV namespace. Protect the stable URL and leave Version URLs disabled. Use the build settings above with the rehearsal identifiers, plus `PRODUCTION_AUDIENCE` for the existing production parent application. If production's checkpoint resources exist, set `PRODUCTION_CHECKPOINT_AUDIENCE`, `PRODUCTION_CHECKPOINT_CLIENT_ID`, and `PRODUCTION_CHECKPOINT_KV_ID` so the rehearsal build can reject any reuse. If the production checkpoint resources are still unprovisioned, set `PRODUCTION_CHECKPOINT_UNPROVISIONED=true`.
 
-1. Build, validate, and stage two isolated artifacts from a checked revision of `integration/shared-practice-41`. Use `shared-rehearsal-bootstrap` and `shared-rehearsal` as build modes, then `rehearsal-bootstrap` and `rehearsal` as validator targets. Deploy the paused bootstrap using the first-launch procedure and the disposable Worker name, then pin the object ID in `PRACTICE_OBJECT_ID`.
+1. Build, validate, and stage two isolated artifacts from a checked revision of `integration/shared-practice-41`. Use `shared-rehearsal-bootstrap` and `shared-rehearsal` as build modes, then `rehearsal-bootstrap` and `rehearsal` as validator targets. Follow the first-launch procedure with the disposable Worker name and the message `shared-rehearsal-bootstrap`. Pin the object ID in `PRACTICE_OBJECT_ID`.
 2. With the rehearsal settings and credentials, exercise the real publish gate. Set `GITHUB_REPOSITORY`, `GITHUB_SHA`, `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT`, and `GH_TOKEN` to identify the checked integration revision and allow the GitHub ref check. Pass the regular artifact to the publisher.
 
    ```sh
@@ -146,7 +170,7 @@ Use a disposable Worker named `spelling-flashcards-rehearsal`, with independentl
    ```
 
    Before capturing the baseline, this command must fail while the initial version remains active at 100%. Repeat with rejected service authentication. Also confirm parent and preview sign-ins cannot capture a checkpoint.
-3. Capture the baseline with the correct rehearsal credential and verify the private record. Publish through the same checked release command and verify the checkpoint record and active Worker version. For the later recovery rehearsal, use synthetic practice, run the publish gate again, and select the resulting checkpoint from private KV.
+3. Capture the baseline with the correct rehearsal credential and verify the private record. Publish through the same checked release command and verify the checkpoint record and active Worker version. For the later recovery rehearsal, add synthetic practice and run the publish gate for a newer successful CI run. Select the resulting checkpoint from private KV. Retrying the already active run reconciles its existing version without capturing another checkpoint.
 
    ```sh
    node .github/scripts/production.mjs baseline rehearsal
@@ -179,7 +203,7 @@ Keep a reviewed schema-neutral recovery artifact available before accepting shar
    (
      cd "$stage"
      "$checkout/node_modules/.bin/cf" deploy --prebuilt --mode "shared-$target" \
-       --no-provision --tag "$revision" --dry-run
+       --no-provision --tag "$revision" --message "shared-$target" --dry-run
    )
    ```
 

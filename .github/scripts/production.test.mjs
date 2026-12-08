@@ -8,6 +8,7 @@ import { publish } from './production.mjs';
 const activeVersion = '12345678-abcd-4321-abcd-123456789abc';
 const activeSha = 'a'.repeat(40);
 const incomingSha = 'b'.repeat(40);
+const incomingVersionId = '12345678-abcd-4321-abcd-123456789abe';
 const objectId = 'c'.repeat(64);
 const settings = {
   ACCESS_ISSUER: 'https://example.cloudflareaccess.com',
@@ -74,9 +75,11 @@ function harness({
   deployments = [{ versions: [{ version_id: activeVersion, percentage: 100 }] }],
   version = { id: activeVersion, annotations: { 'workers/tag': activeSha } },
   checkpointStatus = 204,
+  lostResponse = false,
   acknowledgement = 'saved',
 } = {}) {
   const calls = [];
+  let published = false;
   return {
     calls,
     async command(executable, args, { cwd, env } = {}) {
@@ -100,19 +103,30 @@ function harness({
           '1',
         ]);
         calls.push('identify active deployment');
-        return JSON.stringify({ deployments });
+        const current = [{ versions: [{ version_id: incomingVersionId, percentage: 100 }] }];
+        return JSON.stringify({ deployments: published ? current : deployments });
       }
       if (args[1] === 'versions') {
         assert.deepEqual(args, [
           'workers',
           'versions',
           'get',
-          activeVersion,
+          published ? incomingVersionId : deployments[0].versions[0].version_id,
           '--worker',
           'spelling-flashcards',
         ]);
         calls.push('identify active Git SHA');
-        return JSON.stringify(version);
+        return JSON.stringify(
+          published
+            ? {
+                id: incomingVersionId,
+                annotations: {
+                  'workers/tag': incomingSha,
+                  'workers/message': 'shared-production run 1872',
+                },
+              }
+            : version
+        );
       }
       assert.deepEqual(args, [
         'deploy',
@@ -121,19 +135,15 @@ function harness({
         'shared-production',
         '--tag',
         incomingSha,
+        '--message',
+        'shared-production run 1872',
         '--no-provision',
         '--quiet',
       ]);
       assert.match(cwd, /spelling-production-test-/);
       calls.push('publish checked Worker');
-      await writeFile(
-        env.WRANGLER_OUTPUT_FILE_PATH,
-        JSON.stringify({
-          type: 'deploy',
-          worker_name: 'spelling-flashcards',
-          version_id: activeVersion,
-        })
-      );
+      published = true;
+      if (lostResponse) throw new Error('CLI disconnected after publishing');
       return '';
     },
     async request(url, init) {
@@ -148,7 +158,7 @@ function harness({
       assert.deepEqual(JSON.parse(init.body), {
         operation: 'release',
         activeVersion,
-        activeSha,
+        activeSha: version.annotations['workers/tag'],
         objectId,
         incomingSha,
         runId: '1872',
@@ -167,7 +177,7 @@ test('publishes the checked Worker only after the current revision receives a sa
   const { calls, ...dependencies } = harness();
   assert.equal(
     await publish('production', await artifact(t), settings, dependencies),
-    activeVersion
+    incomingVersionId
   );
   assert.deepEqual(calls, [
     'check Git revision',
@@ -175,6 +185,8 @@ test('publishes the checked Worker only after the current revision receives a sa
     'identify active Git SHA',
     'request checkpoint',
     'publish checked Worker',
+    'identify active deployment',
+    'identify active Git SHA',
   ]);
 });
 
@@ -298,4 +310,28 @@ test('rehearsal refuses to reuse a production credential or namespace', async (t
     );
     assert.deepEqual(calls, []);
   }
+});
+
+test('a paused bootstrap at the same Git SHA still requires a checkpoint and live deployment', async (t) => {
+  const { calls, ...dependencies } = harness({
+    version: {
+      id: activeVersion,
+      annotations: { 'workers/tag': incomingSha, 'workers/message': 'shared-production-bootstrap' },
+    },
+  });
+  assert.equal(
+    await publish('production', await artifact(t), settings, dependencies),
+    incomingVersionId
+  );
+  assert.ok(calls.includes('request checkpoint'));
+  assert.ok(calls.includes('publish checked Worker'));
+});
+
+test('an interrupted upload reconciles the active checked live version and a retry preserves it', async (t) => {
+  const { calls, ...dependencies } = harness({ lostResponse: true });
+  const directory = await artifact(t);
+  assert.equal(await publish('production', directory, settings, dependencies), incomingVersionId);
+  assert.equal(await publish('production', directory, settings, dependencies), incomingVersionId);
+  assert.equal(calls.filter((call) => call === 'publish checked Worker').length, 1);
+  assert.equal(calls.filter((call) => call === 'request checkpoint').length, 1);
 });

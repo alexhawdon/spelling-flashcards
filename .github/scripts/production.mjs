@@ -1,7 +1,6 @@
 import { execFile } from 'node:child_process';
-import { appendFile, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { appendFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
@@ -45,6 +44,7 @@ function targetSettings(environment, env) {
 export async function activeWorkerVersion(target, run, cfEnv) {
   let activeVersion;
   let activeSha;
+  let message;
   try {
     const { deployments } = JSON.parse(
       await run(
@@ -65,16 +65,16 @@ export async function activeWorkerVersion(target, run, cfEnv) {
       })
     );
     activeSha = version.annotations?.['workers/tag'];
+    message = version.annotations?.['workers/message'];
     if (version.id !== activeVersion || !gitSha.test(activeSha ?? '')) throw new Error();
   } catch {
     throw new Error('Could not confirm one active Worker version at 100% with a Git SHA tag.');
   }
 
-  return { activeVersion, activeSha };
+  return { activeVersion, activeSha, message };
 }
 
-async function requestCheckpoint(target, request, run, cfEnv, env, details) {
-  const version = await activeWorkerVersion(target, run, cfEnv);
+async function requestCheckpoint(target, request, env, { activeVersion, activeSha }, details) {
   const response = await request(new URL(checkpointPath, target.origin), {
     method: 'POST',
     redirect: 'manual',
@@ -86,7 +86,8 @@ async function requestCheckpoint(target, request, run, cfEnv, env, details) {
     },
     body: JSON.stringify({
       ...details,
-      ...version,
+      activeVersion,
+      activeSha,
       objectId: env.PRACTICE_OBJECT_ID,
     }),
   }).catch(() => undefined);
@@ -139,41 +140,42 @@ export async function publish(
   if (current !== incomingSha) return;
 
   const cfEnv = { ...publicEnv, CLOUDFLARE_API_TOKEN: apiToken, CF_SEND_TELEMETRY: 'false' };
-  await requestCheckpoint(target, request, run, cfEnv, env, {
+  const message = `${target.mode} run ${runId}`;
+  const active = await activeWorkerVersion(target, run, cfEnv);
+  if (active.activeSha === incomingSha && active.message === message) {
+    return active.activeVersion;
+  }
+
+  await requestCheckpoint(target, request, env, active, {
     operation: 'release',
     incomingSha,
     runId,
     runAttempt,
   });
 
-  const temporary = await mkdtemp(join(tmpdir(), 'spelling-deployment-'));
-  try {
-    const record = join(temporary, 'deploy.jsonl');
-    await run(
-      'cf',
-      [
-        'deploy',
-        '--prebuilt',
-        '--mode',
-        target.mode,
-        '--tag',
-        incomingSha,
-        '--no-provision',
-        '--quiet',
-      ],
-      { cwd: directory, env: { ...cfEnv, WRANGLER_OUTPUT_FILE_PATH: record } }
-    );
-    const records = (await readFile(record, 'utf8')).trim().split('\n');
-    const deployment = records
-      .map((line) => JSON.parse(line))
-      .findLast(({ type, worker_name }) => type === 'deploy' && worker_name === target.worker);
-    if (!versionIdPattern.test(deployment?.version_id ?? '')) throw new Error();
-    return deployment.version_id;
-  } catch {
-    throw new Error('Could not confirm the deployment. Check the active version before retrying.');
-  } finally {
-    await rm(temporary, { recursive: true, force: true });
+  await run(
+    'cf',
+    [
+      'deploy',
+      '--prebuilt',
+      '--mode',
+      target.mode,
+      '--tag',
+      incomingSha,
+      '--message',
+      message,
+      '--no-provision',
+      '--quiet',
+    ],
+    { cwd: directory, env: cfEnv }
+  ).catch(() => {});
+
+  // The response can be lost after the upload has reached Cloudflare.
+  const deployed = await activeWorkerVersion(target, run, cfEnv);
+  if (deployed.activeSha !== incomingSha || deployed.message !== message) {
+    throw new Error('Could not confirm the checked live deployment. Recheck before retrying.');
   }
+  return deployed.activeVersion;
 }
 
 export async function captureBaseline(
@@ -183,7 +185,8 @@ export async function captureBaseline(
 ) {
   const target = targetSettings(environment, env);
   const { CHECKPOINT_CLIENT_SECRET: _checkpointSecret, GH_TOKEN: _ghToken, ...cfEnv } = env;
-  await requestCheckpoint(target, request, run, cfEnv, env, { operation: 'bootstrap-empty' });
+  const active = await activeWorkerVersion(target, run, cfEnv);
+  await requestCheckpoint(target, request, env, active, { operation: 'bootstrap-empty' });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
@@ -196,7 +199,7 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
       const version = await publish(environment, resolve(directory), process.env);
       const sha = process.env.GITHUB_SHA;
       const message = version
-        ? `Published Git commit ${sha} as Cloudflare version ${version}.`
+        ? `Git commit ${sha} is active as Cloudflare live version ${version}.`
         : `Skipped ${sha} because the checked revision is no longer current.`;
       if (process.env.GITHUB_STEP_SUMMARY) {
         await appendFile(process.env.GITHUB_STEP_SUMMARY, `${message}\n`);

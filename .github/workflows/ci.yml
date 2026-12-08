@@ -6,6 +6,7 @@ on:
     types: [opened, reopened, synchronize, edited]
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -61,7 +62,7 @@ jobs:
           CHECKPOINT_KV_ID: ${{ vars.CLOUDFLARE_PRODUCTION_CHECKPOINT_KV_ID }}
           SHARED_RELEASES_ENABLED: ${{ vars.SHARED_PRACTICE_RELEASES_ENABLED }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == push && "$SHARED_RELEASES_ENABLED" == true ]]; then
+          if [[ "$GITHUB_REF" == refs/heads/main && "$SHARED_RELEASES_ENABLED" == true ]]; then
             export ACCESS_AUDIENCE="$PRODUCTION_AUDIENCE"
             npm exec --no -- cf build --mode shared-production
             node .github/scripts/validate-build.mjs . production workspace
@@ -123,7 +124,7 @@ jobs:
   production:
     name: Publish production
     if: >-
-      github.event_name == 'push' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref == 'refs/heads/main' &&
       vars.SHARED_PRACTICE_RELEASES_ENABLED == 'true'
     needs: [checks, browser-tests]

@@ -37,7 +37,7 @@ const pr = {
   state: 'open',
   user: { login: 'owner' },
   head: { repo: repository, ref: run.head_branch, sha: head },
-  base: { repo: repository, ref: 'main' },
+  base: { repo: repository, ref: 'main', sha: previous },
   merge_commit_sha: merge,
 };
 const artifact = {
@@ -56,13 +56,16 @@ const artifact = {
 async function gate(
   t,
   command,
-  { pull = pr, workflow = run, site = artifact, testedBase = previous } = {}
+  { pull = pr, workflow = run, site = artifact, testedBase = previous, inputs } = {}
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'spelling-preview-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const eventPath = join(dir, 'event.json');
   const outputPath = join(dir, 'output');
-  writeFileSync(eventPath, JSON.stringify({ repository, workflow_run: run }));
+  writeFileSync(
+    eventPath,
+    JSON.stringify(inputs ? { repository, inputs } : { repository, workflow_run: run })
+  );
   writeFileSync(outputPath, '');
   const responses = {
     pulls: [pull],
@@ -106,6 +109,19 @@ test('resolves the exact artifact and merge revision from a successful same-repo
     number: '30',
     revision: merge,
     artifact_id: '40',
+    run_id: '20',
+    run_attempt: '1',
+  });
+});
+
+test('manual reset pins the checked CI run, attempt, revision and artifact for the selected PR', async (t) => {
+  const inputs = { operation: 'reset', pr: '30', ci_run: '20' };
+  assert.deepEqual(await gate(t, ['resolve'], { inputs }), {
+    number: '30',
+    revision: merge,
+    artifact_id: '40',
+    run_id: '20',
+    run_attempt: '1',
   });
 });
 
@@ -125,11 +141,16 @@ test('production and old static artifacts cannot be published as a shared previe
 
 test('recognises the checked merge after GitHub refreshes the synthetic merge ref', async (t) => {
   const pull = { ...pr, merge_commit_sha: previous };
-  assert.deepEqual(await gate(t, ['verify', '30', merge], { pull }), { publish: 'true' });
+  assert.deepEqual(await gate(t, ['verify', '30', merge, '20', '1', '40'], { pull }), {
+    publish: 'true',
+  });
 });
 
 test('rejects a merge of the current head into a different base revision', async (t) => {
-  assert.deepEqual(await gate(t, ['verify', '30', merge], { testedBase: 'd'.repeat(40) }), {});
+  assert.deepEqual(
+    await gate(t, ['verify', '30', merge, '20', '1', '40'], { testedBase: 'd'.repeat(40) }),
+    {}
+  );
 });
 
 test('accepts the current GitHub merge when the run has no PR association', async (t) => {
@@ -138,22 +159,24 @@ test('accepts the current GitHub merge when the run has no PR association', asyn
     number: '30',
     revision: merge,
     artifact_id: '40',
+    run_id: '20',
+    run_attempt: '1',
   });
 });
 
 test('a newer PR head prevents an already queued build from publishing', async (t) => {
   const pull = { ...pr, head: { ...pr.head, sha: previous } };
-  assert.deepEqual(await gate(t, ['verify', '30', merge], { pull }), {});
+  assert.deepEqual(await gate(t, ['verify', '30', merge, '20', '1', '40'], { pull }), {});
 });
 
 test('closing the PR prevents an already queued build from publishing', async (t) => {
   const pull = { ...pr, state: 'closed' };
-  assert.deepEqual(await gate(t, ['verify', '30', merge], { pull }), {});
+  assert.deepEqual(await gate(t, ['verify', '30', merge, '20', '1', '40'], { pull }), {});
 });
 
 test('an outdated workflow attempt cannot publish', async (t) => {
   const workflow = { ...run, run_attempt: 2 };
-  assert.deepEqual(await gate(t, ['verify', '30', merge], { workflow }), {});
+  assert.deepEqual(await gate(t, ['verify', '30', merge, '20', '1', '40'], { workflow }), {});
 });
 
 test('a failed workflow cannot publish', async (t) => {
@@ -257,5 +280,169 @@ test('rejects paths that could change deployment inputs or leave the checked tre
   ];
   for (const change of deviations) {
     await assert.rejects(validateBuildOutput(workerOutput(t, change), buildTarget));
+  }
+});
+
+const previewId = '1'.repeat(32);
+const replacementId = '2'.repeat(32);
+const deploymentId = '12345678-abcd-4321-abcd-123456789abc';
+const previewUrl = 'https://pr-30-spelling-flashcards-preview.example.workers.dev';
+const deploymentUrl = 'https://12345678-spelling-flashcards-preview.example.workers.dev';
+const deployedOn = '2026-12-08T15:01:38.821834Z';
+const previewSettings = {
+  ACCESS_ISSUER: buildTarget.issuer,
+  ACCESS_AUDIENCE: buildTarget.audience,
+  CLOUDFLARE_ACCOUNT_ID: '3'.repeat(32),
+  CLOUDFLARE_API_TOKEN: 'preview-scoped-token',
+};
+
+function cloudflareHarness({ id = previewId, revision = previous, lostResponse = false } = {}) {
+  const operations = [];
+  return {
+    operations,
+    async request(url, init) {
+      assert.equal(init.headers.Authorization, 'Bearer preview-scoped-token');
+      const path = new URL(url).pathname.split('/').slice(-2).join('/');
+      if (path === `${id}/deployments`) {
+        return Response.json({
+          success: true,
+          result_info: { total_count: 2 },
+          result: [
+            {
+              id: '00000000-abcd-4321-abcd-123456789abc',
+              created_on: '2026-12-08T15:01:38.821001Z',
+            },
+            {
+              id: deploymentId,
+              created_on: deployedOn,
+              annotations: { 'workers/commit_sha': revision },
+              urls: [deploymentUrl],
+            },
+          ],
+        });
+      }
+      assert.ok(path === 'previews/pr-30' || path === `previews/${previewId}`);
+      if (!id || (path !== 'previews/pr-30' && path !== `previews/${id}`)) {
+        return Response.json({ success: false, errors: [{ code: 10025 }] }, { status: 404 });
+      }
+      return Response.json({
+        success: true,
+        result: { id, name: 'pr-30', deployed_on: deployedOn, urls: [previewUrl] },
+      });
+    },
+    async command(executable, args, options) {
+      assert.equal(executable, 'cf');
+      if (args[1] === 'delete') {
+        assert.deepEqual(args, [
+          'previews',
+          'delete',
+          previewId,
+          '--worker',
+          buildTarget.worker,
+          '--force',
+        ]);
+        operations.push('retire previous Preview');
+        id = undefined;
+      } else {
+        assert.deepEqual(args, [
+          'previews',
+          'deploy',
+          '--prebuilt',
+          '--mode',
+          'shared-preview',
+          '--worker',
+          buildTarget.worker,
+          '--preview-name',
+          'pr-30',
+          '--quiet',
+        ]);
+        assert.equal(options.env.GITHUB_SHA, merge);
+        operations.push('upload checked Preview');
+        id ??= replacementId;
+        revision = merge;
+        if (lostResponse) throw new Error('interrupted after uploading');
+      }
+    },
+  };
+}
+
+test('an ordinary preview update reconciles a completed upload after losing the CLI response', async (t) => {
+  const { publishPreview } = await import('./publish-preview.mjs');
+  const { operations, ...dependencies } = cloudflareHarness({ lostResponse: true });
+  const directory = workerOutput(t);
+  const result = await publishPreview(
+    { number: '30', revision: merge, directory },
+    previewSettings,
+    dependencies
+  );
+  assert.deepEqual(result, { previewId, deploymentId, stableUrl: previewUrl, deploymentUrl });
+  assert.deepEqual(
+    await publishPreview(
+      { number: '30', revision: merge, directory },
+      previewSettings,
+      dependencies
+    ),
+    result
+  );
+  assert.deepEqual(operations, ['upload checked Preview']);
+});
+
+test('a reset replaces the pinned Preview once while a retry keeps its replacement deployment', async (t) => {
+  const { publishPreview } = await import('./publish-preview.mjs');
+  const { operations, ...dependencies } = cloudflareHarness({ revision: merge });
+  const job = { number: '30', revision: merge, directory: workerOutput(t), resetId: previewId };
+  const active = await publishPreview(job, previewSettings, dependencies);
+  assert.equal(active.previewId, replacementId);
+  assert.equal(active.stableUrl, previewUrl);
+  assert.deepEqual(await publishPreview(job, previewSettings, dependencies), active);
+  assert.deepEqual(operations, ['retire previous Preview', 'upload checked Preview']);
+});
+
+test('a reset cannot retire a differently identified Preview or proceed with invalid output', async (t) => {
+  const { publishPreview } = await import('./publish-preview.mjs');
+  const { operations, ...dependencies } = cloudflareHarness({ id: replacementId });
+  const job = { number: '30', revision: merge, directory: workerOutput(t), resetId: previewId };
+  await assert.rejects(publishPreview(job, previewSettings, dependencies), /named Preview is now/);
+  await assert.rejects(
+    publishPreview(
+      {
+        ...job,
+        directory: workerOutput(t, ({ config }) => (config.name = 'spelling-flashcards')),
+      },
+      previewSettings,
+      dependencies
+    ),
+    /Invalid Cloudflare Build Output/
+  );
+  assert.deepEqual(operations, []);
+});
+
+test('cleanup verifies a closed PR and retires just its immutable Preview ID', async (t) => {
+  const { retirePreview } = await import('./publish-preview.mjs');
+  assert.deepEqual(await gate(t, ['closed', '30']), {});
+  assert.deepEqual(await gate(t, ['closed', '30'], { pull: { ...pr, state: 'closed' } }), {
+    closed: 'true',
+  });
+  const { operations, ...dependencies } = cloudflareHarness();
+  assert.equal(await retirePreview('30', previewSettings, dependencies), previewId);
+  assert.equal(await retirePreview('30', previewSettings, dependencies), undefined);
+  assert.deepEqual(operations, ['retire previous Preview']);
+});
+
+test('a main advance makes a queued checked PR revision ineligible', async (t) => {
+  const pull = { ...pr, base: { ...pr.base, sha: 'd'.repeat(40) } };
+  assert.deepEqual(await gate(t, ['verify', '30', merge, '20', '1', '40'], { pull }), {});
+});
+
+test('a manual reset refuses CI from a different PR or a closed PR', async (t) => {
+  const inputs = { operation: 'reset', pr: '30', ci_run: '20' };
+  for (const variant of [
+    { pull: { ...pr, state: 'closed' } },
+    { workflow: { ...run, pull_requests: [{ ...run.pull_requests[0], number: 31 }] } },
+  ]) {
+    await assert.rejects(
+      gate(t, ['resolve'], { inputs, ...variant }),
+      /does not check the current eligible PR/
+    );
   }
 });

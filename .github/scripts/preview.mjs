@@ -1,24 +1,27 @@
 import { execFile } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { promisify } from 'node:util';
+import { gitSha } from '../../worker/checkpoint-contract.ts';
 
-const { repository, workflow_run: eventRun } = JSON.parse(
-  readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')
-);
+const {
+  repository,
+  workflow_run: eventRun,
+  inputs,
+} = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
 const endpoint = `repos/${process.env.GITHUB_REPOSITORY}`;
-const [command, number, revision] = process.argv.slice(2);
-const shaPattern = /^[0-9a-f]{40}$/;
+const [command, ...args] = process.argv.slice(2);
+const idPattern = /^[1-9][0-9]*$/;
 const artifactPattern = /^worker-preview-([0-9a-f]{40})$/;
 
 const execute = promisify(execFile);
 
-async function api(path, ...args) {
+async function api(path, ...options) {
   const { stdout } = await execute('gh', [
     'api',
     '--method',
     'GET',
     `${endpoint}/${path}`,
-    ...args,
+    ...options,
   ]);
   return JSON.parse(stdout);
 }
@@ -36,37 +39,39 @@ function eligible(pr, run) {
     pr.base.repo?.id === repository.id &&
     pr.head.repo?.id === repository.id &&
     pr.head.ref === run.head_branch &&
+    pr.head.sha === run.head_sha &&
     pr.user.login !== 'dependabot[bot]'
   );
 }
 
-async function matchesRevision(pr, run, checkedPull, built) {
-  if (run.head_sha !== pr.head.sha) return false;
-
-  // PR CI checks out the synthetic merge ref. GitHub sometimes
-  // returns no PR association, so in that case require the current merge SHA.
-  if (!checkedPull) return built === pr.merge_commit_sha;
-
-  const commit = await api(`git/commits/${built}`);
+async function matchesRevision(pr, checkedPull, revision) {
+  // GitHub can regenerate a synthetic merge SHA without changing its parents.
+  // Without a CI PR association, require GitHub's current merge SHA as well.
+  if (checkedPull ? checkedPull.base.sha !== pr.base.sha : revision !== pr.merge_commit_sha) {
+    return false;
+  }
+  const commit = await api(`git/commits/${revision}`);
   return (
     commit.parents.length === 2 &&
-    commit.parents[0].sha === checkedPull.base.sha &&
-    commit.parents[1].sha === checkedPull.head.sha
+    commit.parents[0].sha === pr.base.sha &&
+    commit.parents[1].sha === pr.head.sha
   );
 }
 
-async function candidate() {
-  if (!Number.isSafeInteger(eventRun?.id)) return;
-  const run = await api(`actions/runs/${eventRun.id}`);
+async function candidate({ runId, runAttempt, number }) {
+  if (!idPattern.test(runId ?? '')) return;
+  const run = await api(`actions/runs/${runId}`);
   if (
+    String(run.id) !== runId ||
     run.event !== 'pull_request' ||
     run.path !== '.github/workflows/ci.yml' ||
     run.status !== 'completed' ||
     run.conclusion !== 'success' ||
-    run.run_attempt !== eventRun.run_attempt ||
+    !Number.isSafeInteger(run.run_attempt) ||
+    (runAttempt !== undefined && String(run.run_attempt) !== runAttempt) ||
     run.head_repository?.id !== repository.id ||
     run.actor.login === 'dependabot[bot]' ||
-    !shaPattern.test(run.head_sha)
+    !gitSha.test(run.head_sha)
   )
     return;
 
@@ -77,23 +82,14 @@ async function candidate() {
       pr.base.ref === 'main' &&
       pr.head.repo?.id === repository.id &&
       pr.head.ref === run.head_branch &&
-      pr.head.sha === run.head_sha
+      pr.head.sha === run.head_sha &&
+      (!number || String(pr.number) === number)
   );
   if (associatedPulls.length && !checkedPull) return;
 
-  if (command === 'verify') {
-    if (!/^[1-9]\d*$/.test(number) || !shaPattern.test(revision)) {
-      throw new Error('Invalid preview candidate');
-    }
-    if (checkedPull && String(checkedPull.number) !== number) return;
-    const pr = await api(`pulls/${number}`);
-    if (!eligible(pr, run) || !(await matchesRevision(pr, run, checkedPull, revision))) return;
-    output({ publish: 'true' });
-    return;
-  }
-
-  const pulls = checkedPull
-    ? [await api(`pulls/${checkedPull.number}`)]
+  const target = number ?? checkedPull?.number;
+  const pulls = target
+    ? [await api(`pulls/${target}`)]
     : await api(
         'pulls',
         '-f',
@@ -103,10 +99,12 @@ async function candidate() {
         '-f',
         `head=${repository.owner.login}:${run.head_branch}`
       );
-  const pr = pulls.find((pull) => eligible(pull, run) && pull.head.sha === run.head_sha);
+  const pr = pulls.find(
+    (pull) => (!target || String(pull.number) === String(target)) && eligible(pull, run)
+  );
   if (!pr) return;
 
-  const pages = await api(`actions/runs/${run.id}/artifacts`, '--paginate', '--slurp');
+  const pages = await api(`actions/runs/${runId}/artifacts`, '--paginate', '--slurp');
   const artifacts = pages
     .flatMap((page) => page.artifacts)
     .filter(
@@ -120,20 +118,62 @@ async function candidate() {
         source.head_sha === run.head_sha
     );
   if (artifacts.length !== 1) {
-    throw new Error(`Expected one build artifact for CI run ${run.id}, found ${artifacts.length}`);
+    throw new Error(`Expected one build artifact for CI run ${runId}, found ${artifacts.length}`);
   }
 
   const [artifact] = artifacts;
-  const built = artifact.name.match(artifactPattern)[1];
-  if (!(await matchesRevision(pr, run, checkedPull, built))) return;
+  const revision = artifact.name.match(artifactPattern)[1];
+  if (!(await matchesRevision(pr, checkedPull, revision))) return;
   if (!Number.isSafeInteger(pr.number) || !Number.isSafeInteger(artifact.id)) {
     throw new Error('Invalid GitHub PR or artifact identifier');
   }
-  output({ number: pr.number, revision: built, artifact_id: artifact.id });
+  return {
+    number: String(pr.number),
+    revision,
+    artifact_id: String(artifact.id),
+    run_id: runId,
+    run_attempt: String(run.run_attempt),
+  };
 }
 
-if (command !== 'resolve' && command !== 'verify') {
-  throw new Error('Expected resolve or verify');
+if (command === 'resolve') {
+  if (inputs) {
+    const number = String(inputs.pr ?? '');
+    const runId = String(inputs.ci_run ?? '');
+    if (!idPattern.test(number) || !idPattern.test(runId)) {
+      throw new Error('Expected a PR number and the successful CI run ID.');
+    }
+    const result = await candidate({ number, runId });
+    if (!result) throw new Error('The selected CI run does not check the current eligible PR.');
+    output(result);
+  } else {
+    const result = await candidate({
+      runId: String(eventRun?.id),
+      runAttempt: String(eventRun?.run_attempt),
+    });
+    if (result) output(result);
+  }
+} else if (command === 'verify') {
+  const [number, revision, runId, runAttempt, artifactId] = args;
+  if (
+    ![number, runId, runAttempt, artifactId].every((id) => idPattern.test(id ?? '')) ||
+    !gitSha.test(revision ?? '')
+  ) {
+    throw new Error('Invalid checked preview candidate.');
+  }
+  const result = await candidate({ runId, runAttempt, number });
+  if (result?.revision === revision && result.artifact_id === artifactId) {
+    output({ publish: 'true' });
+  } else if (inputs) {
+    throw new Error(
+      'The checked Preview artifact or PR revision changed while awaiting publication.'
+    );
+  }
+} else if (command === 'closed') {
+  const [number] = args;
+  if (!idPattern.test(number ?? '')) throw new Error('Expected a PR number.');
+  const pr = await api(`pulls/${number}`);
+  if (String(pr.number) === number && pr.state === 'closed') output({ closed: 'true' });
+} else {
+  throw new Error('Expected resolve, verify or closed.');
 }
-
-await candidate();
