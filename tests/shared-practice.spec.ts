@@ -125,6 +125,7 @@ test('the shared practice API requires a current assertion and same-origin write
     revision: 'initial',
     words: [],
     session: null,
+    latestSession: null,
     nextReviewAt: null,
   });
 });
