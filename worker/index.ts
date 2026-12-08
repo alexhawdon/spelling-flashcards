@@ -1,13 +1,10 @@
 import { actionsPath, type AddWordAction, practicePath } from '../src/shared-practice-contract';
 import { hasAccess } from './access';
+import { handleCheckpoint, type CheckpointBindings } from './checkpoint';
+import { checkpointPath } from './checkpoint-contract';
 import type { SharedPractice } from './shared-practice';
 
 export { SharedPractice } from './shared-practice';
-
-interface Bindings {
-  ACCESS_ISSUER: string;
-  ACCESS_AUDIENCE: string;
-}
 
 function json(data: unknown, status = 200, headers?: HeadersInit) {
   const response = Response.json(data, { status, headers });
@@ -37,8 +34,16 @@ async function parseAddWord(request: Request): Promise<AddWordAction | undefined
 }
 
 export default {
-  async fetch(request: Request, env: Bindings, ctx: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, env: CheckpointBindings, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    // Generated types include the legacy assets-only modes alongside this module.
+    const namespace = ctx.exports
+      .SharedPractice as unknown as DurableObjectNamespace<SharedPractice>;
+    if (url.pathname === checkpointPath) {
+      return handleCheckpoint(request, env, (id, requireEmpty) =>
+        namespace.getByName('practice').checkpoint(id, requireEmpty)
+      );
+    }
     if (!(await hasAccess(request, env.ACCESS_ISSUER, env.ACCESS_AUDIENCE))) {
       return json({ message: 'Sign in to view shared practice.' }, 401);
     }
@@ -54,9 +59,6 @@ export default {
       return json({ message: 'Save shared practice from this site.' }, 403);
     }
 
-    // Generated types include the legacy assets-only modes alongside this module.
-    const namespace = ctx.exports
-      .SharedPractice as unknown as DurableObjectNamespace<SharedPractice>;
     const practice = namespace.getByName('practice');
     if (request.method === 'GET') return json(await practice.read());
 
@@ -64,7 +66,7 @@ export default {
     if (!action) return invalid('This Word could not be saved. Check the values and try again.');
 
     const result = await practice.add(action);
-    const status = { invalid: 400, conflict: 409, saved: 200 }[result.status];
+    const status = { invalid: 400, conflict: 409, saved: 200, paused: 503 }[result.status];
     return json(result, status);
   },
 };

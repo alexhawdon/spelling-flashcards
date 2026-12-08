@@ -7,8 +7,14 @@ import {
   practiceFromWordList,
 } from '../src/shared-practice-contract';
 
-export class SharedPractice extends DurableObject<unknown> {
-  constructor(ctx: DurableObjectState, env: unknown) {
+import { capturePracticeCheckpoint } from './checkpoint';
+
+interface SharedPracticeBindings {
+  CHECKPOINT_PHASE?: 'bootstrap' | 'live';
+}
+
+export class SharedPractice extends DurableObject<SharedPracticeBindings> {
+  constructor(ctx: DurableObjectState, env: SharedPracticeBindings) {
     super(ctx, env);
     this.ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS words (
@@ -21,6 +27,26 @@ export class SharedPractice extends DurableObject<unknown> {
         request TEXT NOT NULL
       ) STRICT;
     `);
+    if (this.ctx.storage.kv.get('schemaVersion') === undefined) {
+      this.ctx.storage.kv.put('schemaVersion', 1);
+    }
+  }
+
+  async checkpoint(expectedObjectId: string, requireEmpty: boolean) {
+    const { kv, sql } = this.ctx.storage;
+    if (
+      requireEmpty &&
+      (this.env.CHECKPOINT_PHASE !== 'bootstrap' ||
+        kv.get('revision') !== undefined ||
+        sql
+          .exec<{ present: number }>(
+            'SELECT EXISTS(SELECT 1 FROM words) OR EXISTS(SELECT 1 FROM accepted_actions) AS present'
+          )
+          .one().present !== 0)
+    ) {
+      return;
+    }
+    return capturePracticeCheckpoint(this.ctx, expectedObjectId);
   }
 
   read(): SharedWordList {
@@ -34,7 +60,10 @@ export class SharedPractice extends DurableObject<unknown> {
     };
   }
 
-  add(action: AddWordAction): AddWordResult {
+  add(action: AddWordAction): AddWordResult | { status: 'paused'; message: string } {
+    if (this.env.CHECKPOINT_PHASE === 'bootstrap') {
+      return { status: 'paused', message: 'Shared practice saves are paused.' };
+    }
     const { kv, sql } = this.ctx.storage;
     return this.ctx.storage.transactionSync(() => {
       const view = this.read();

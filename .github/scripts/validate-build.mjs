@@ -1,6 +1,12 @@
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import {
+  audiencePattern,
+  checkpointTarget,
+  issuerPattern,
+  previewWorkerName,
+} from '../../hosting-targets.ts';
 
 function requireOutput(condition, description) {
   if (!condition) throw new Error(`Invalid Cloudflare Build Output: ${description}`);
@@ -88,7 +94,7 @@ export async function validateBuildOutput(directory, target, { isolated = true }
       workersDev: !target.preview,
       previewUrls: target.preview,
       assets: { runWorkerFirst: ['/api/*'] },
-      env: {
+      env: target.env ?? {
         ACCESS_ISSUER: { type: 'text', value: target.issuer },
         ACCESS_AUDIENCE: { type: 'text', value: target.audience },
       },
@@ -137,24 +143,20 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   const [directory, environment, scope] = process.argv.slice(2);
   const preview = environment === 'preview';
   requireOutput(
-    directory && (preview || environment === 'production'),
+    directory &&
+      (preview ||
+        ['production', 'production-bootstrap', 'rehearsal', 'rehearsal-bootstrap'].includes(
+          environment
+        )),
     'expected a directory and target'
   );
   const { ACCESS_ISSUER: issuer, ACCESS_AUDIENCE: audience } = process.env;
   requireOutput(
-    /^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(issuer ?? '') &&
-      /^[0-9a-f]{64}$/.test(audience ?? ''),
+    issuerPattern.test(issuer ?? '') && audiencePattern.test(audience ?? ''),
     'expected trusted Access issuer and application audience'
   );
-  await validateBuildOutput(
-    resolve(directory),
-    {
-      mode: preview ? 'shared-preview' : 'shared-production',
-      preview,
-      worker: preview ? 'spelling-flashcards-preview' : 'spelling-flashcards',
-      issuer,
-      audience,
-    },
-    { isolated: scope !== 'workspace' }
-  );
+  const target = preview
+    ? { mode: 'shared-preview', preview, worker: previewWorkerName, issuer, audience }
+    : checkpointTarget(`shared-${environment}`, process.env);
+  await validateBuildOutput(resolve(directory), target, { isolated: scope !== 'workspace' });
 }

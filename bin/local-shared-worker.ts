@@ -82,7 +82,10 @@ export async function startSharedWorker(options: { storagePath?: string } = {}) 
       dispatchFetch: miniflare.dispatchFetch,
       async signIn(parent: string, targetAudience = audience.value, expiry = '10m') {
         return {
-          'Cf-Access-Jwt-Assertion': await new SignJWT({})
+          'Cf-Access-Jwt-Assertion': await new SignJWT({
+            type: 'app',
+            email: `${parent}@local.invalid`,
+          })
             .setProtectedHeader({ alg: 'RS256', kid: keyId })
             .setSubject(parent)
             .setIssuer(issuer.value)
