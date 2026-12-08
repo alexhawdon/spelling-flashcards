@@ -3,27 +3,62 @@ import type { Practice } from './practice';
 export const practicePath = '/api/practice';
 export const actionsPath = '/api/practice/actions';
 
-export interface SharedWordList {
-  revision: string;
-  words: { spelling: string; promptSentence: string; addedAt: string }[];
+export interface SharedAttempt {
+  id: string;
+  spelling: string;
+  correct: boolean;
+  markedAt: string;
 }
 
-export interface AddWordAction {
-  kind: 'add word';
+export interface SharedPracticeView {
+  revision: string;
+  words: { spelling: string; promptSentence: string; addedAt: string }[];
+  session: {
+    id: string;
+    startedAt: string;
+    step: NonNullable<Practice['session']>['step'];
+    attempts: SharedAttempt[];
+    undoAttemptId: string | null;
+  } | null;
+  nextReviewAt: string | null;
+}
+
+interface Action {
   id: string;
   revision: string;
+}
+
+export interface AddWordAction extends Action {
+  kind: 'add word';
   spelling: string;
   promptSentence: string;
 }
 
-export type AddWordResult =
-  | { status: 'saved' | 'conflict'; view: SharedWordList }
-  | { status: 'invalid'; message: string };
+export interface OpenSessionAction extends Action {
+  kind: 'open session';
+  sessionId: string | null;
+}
 
-export function practiceFromWordList({ words }: SharedWordList): Practice {
+export type SharedAction = AddWordAction | OpenSessionAction;
+
+export type SharedActionResult =
+  | { status: 'saved' | 'conflict'; view: SharedPracticeView }
+  | { status: 'invalid'; message: string }
+  | { status: 'paused'; message: string };
+
+export function practiceFromSharedView({ words, session }: SharedPracticeView): Practice {
   return {
     words: words.map((word) => ({ ...word, addedAt: new Date(word.addedAt), card: null })),
-    session: null,
+    session: session && {
+      startedAt: new Date(session.startedAt),
+      step: session.step,
+      attempts: session.attempts.map(({ spelling, correct, markedAt }) => ({
+        spelling,
+        correct,
+        markedAt: new Date(markedAt),
+      })),
+      undo: session.undoAttemptId ? { previousCard: null } : null,
+    },
     completedSessions: [],
   };
 }

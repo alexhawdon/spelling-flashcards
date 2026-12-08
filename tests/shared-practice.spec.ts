@@ -116,5 +116,65 @@ test('the shared practice API requires a current assertion and same-origin write
   const read = await request.get(readUrl, { headers: signedIn });
   expect(read.ok()).toBe(true);
   expect(read.headers()['cache-control']).toBe('private, no-store');
-  expect(await read.json()).toEqual({ revision: 'initial', words: [] });
+  expect(await read.json()).toEqual({
+    revision: 'initial',
+    words: [],
+    session: null,
+    nextReviewAt: null,
+  });
+});
+
+test('both parents can start together and resume at Read aloud after a reveal', async ({
+  page,
+  browser,
+  worker,
+}) => {
+  await page.context().setExtraHTTPHeaders(await worker.signIn('first-parent'));
+  await page.goto(worker.url);
+  await addWord(page, 'through', 'Walk through the gate.');
+
+  const otherParent = await browser.newContext({
+    extraHTTPHeaders: await worker.signIn('second-parent'),
+  });
+  try {
+    const otherPage = await otherParent.newPage();
+    await otherPage.goto(worker.url);
+
+    let pendingStarts = 0;
+    let releaseStarts: () => void;
+    const bothStarting = new Promise<void>((resolve) => {
+      releaseStarts = resolve;
+    });
+    for (const parent of [page, otherPage]) {
+      await parent.route(
+        '**/api/practice/actions',
+        async (route) => {
+          if (++pendingStarts === 2) releaseStarts();
+          await bothStarting;
+          await route.continue();
+        },
+        { times: 1 }
+      );
+    }
+
+    await Promise.all(
+      [page, otherPage].map((parent) =>
+        parent.getByRole('button', { name: 'Start session' }).click()
+      )
+    );
+    for (const parent of [page, otherPage]) {
+      await expect(parent.getByRole('heading', { name: 'through' })).toBeVisible();
+      await expect(parent.getByText('Read aloud')).toBeVisible();
+    }
+
+    await page.getByRole('button', { name: 'Show', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'through', exact: true })).toBeVisible();
+    await otherPage.reload();
+    await otherPage.getByRole('button', { name: 'Resume session' }).click();
+    await expect(otherPage.getByRole('heading', { name: 'through' })).toBeVisible();
+    await expect(otherPage.getByText('Walk through the gate.')).toBeVisible();
+    await expect(otherPage.getByText('Read aloud')).toBeVisible();
+  } finally {
+    await otherParent.close();
+  }
 });
