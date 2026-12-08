@@ -2,8 +2,13 @@ import {
   type SharedAction,
   type SharedActionResult,
   type SharedPracticeView,
+  type SharedProgressPage,
+  type SharedReviewWeek,
+  type SharedSessionSummary,
   actionsPath,
   practicePath,
+  sessionHistoryPath,
+  weeklyReviewsPath,
 } from './shared-practice-contract';
 
 export class SignInRequired extends Error {}
@@ -25,6 +30,24 @@ export async function readSharedPractice(): Promise<SharedPracticeView> {
   const response = await requestPractice(practicePath);
   if (!response.ok) throw new Error('Shared practice could not be read.');
   return response.json();
+}
+
+async function readProgressPage<Item>(path: string, query: Record<string, string>) {
+  const response = await requestPractice(`${path}?${new URLSearchParams(query)}`);
+  if (!response.ok) throw new Error('Progress could not be read.');
+  return response.json() as Promise<SharedProgressPage<Item>>;
+}
+
+export function readSharedSessionHistory(before: string | null) {
+  return readProgressPage<SharedSessionSummary>(sessionHistoryPath, before ? { before } : {});
+}
+
+export function readSharedWeeklyReviews(before: string | null) {
+  const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return readProgressPage<SharedReviewWeek>(weeklyReviewsPath, {
+    timeZone,
+    ...(before ? { before } : {}),
+  });
 }
 
 export async function saveSharedAction(action: SharedAction): Promise<SharedActionResult> {

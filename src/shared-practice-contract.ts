@@ -2,12 +2,31 @@ import type { Practice } from './practice';
 
 export const practicePath = '/api/practice';
 export const actionsPath = '/api/practice/actions';
+export const sessionHistoryPath = '/api/practice/progress/sessions';
+export const weeklyReviewsPath = '/api/practice/progress/weekly-reviews';
 
 export interface SharedAttempt {
   id: string;
   spelling: string;
   correct: boolean;
   markedAt: string;
+}
+
+export type SharedSessionSummary = {
+  startedAt: string;
+  correct: number;
+  total: number;
+};
+
+export interface SharedProgressPage<Item> {
+  items: Item[];
+  nextBefore: string | null;
+}
+
+export interface SharedReviewWeek {
+  start: string;
+  correct: number;
+  total: number;
 }
 
 export interface SharedPracticeView {
@@ -20,6 +39,7 @@ export interface SharedPracticeView {
     attempts: SharedAttempt[];
     undoAttemptId: string | null;
   } | null;
+  latestSession: SharedSessionSummary | null;
   nextReviewAt: string | null;
 }
 
@@ -52,7 +72,12 @@ export interface UndoAction extends Action {
   attemptId: string;
 }
 
-export type SharedSessionAction = MarkAction | UndoAction;
+export interface FinishAction extends Action {
+  kind: 'finish';
+  sessionId: string;
+}
+
+export type SharedSessionAction = MarkAction | UndoAction | FinishAction;
 export type SharedAction = AddWordAction | OpenSessionAction | SharedSessionAction;
 
 export type SharedActionResult =

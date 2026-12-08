@@ -16,16 +16,19 @@ import {
   type Practice,
   type SessionStartView,
 } from './practice';
-import { weeklyReviewAccuracy } from './progress';
+import { startOfWeek, weeklyReviewAccuracy } from './progress';
 import {
   PracticeForbidden,
   SignInRequired,
   readSharedPractice,
+  readSharedSessionHistory,
+  readSharedWeeklyReviews,
   saveSharedAction,
 } from './shared-practice';
 import {
   type AddWordAction,
   type SharedPracticeView,
+  type SharedProgressPage,
   type SharedSessionAction,
   practiceFromSharedView,
 } from './shared-practice-contract';
@@ -60,6 +63,7 @@ let view: View = 'word list';
 let saving = false;
 let sharedView: SharedPracticeView | undefined;
 let sharedReveal = false;
+let sharedSessionStart: SessionStartView = 'word list';
 let staleSharedView: SharedPracticeView | undefined;
 let refreshing = false;
 
@@ -153,7 +157,7 @@ async function saveAndRender(next: Practice, options: SaveOptions = {}) {
 function openSession() {
   if (saving || view === 'session') return;
   if (__SHARED_PRACTICE__) {
-    void openSharedSession();
+    void openSharedSession(view);
     return;
   }
   const { practice } = saved;
@@ -256,7 +260,7 @@ function showSharedError(error: unknown, fallback: string) {
   }
 }
 
-async function openSharedSession() {
+async function openSharedSession(startedFrom: SessionStartView) {
   saving = true;
   try {
     const latest = await readSharedPractice();
@@ -270,7 +274,10 @@ async function openSharedSession() {
       showError(result.message);
       return;
     }
-    if (result.view.session) view = 'session';
+    if (result.view.session) {
+      sharedSessionStart = startedFrom;
+      view = 'session';
+    }
     renderSharedPractice(result.view, view === 'session' ? 'h1' : undefined);
     if (result.status === 'conflict' && !result.view.session) {
       showError('Practice changed on another device. Review the Word list before trying again.');
@@ -293,7 +300,14 @@ async function saveSharedSessionAction(action: SharedSessionAction) {
       staleSharedView = result.view;
       showSharedConflict();
     } else {
-      renderSharedPractice(result.view, 'h1');
+      const focus =
+        action.kind === 'finish' &&
+        sharedSessionStart === 'progress' &&
+        sharedView?.session?.attempts.length
+          ? '#session-history-heading'
+          : 'h1';
+      if (action.kind === 'finish') view = sharedSessionStart;
+      renderSharedPractice(result.view, focus);
     }
   } catch (error) {
     showSharedError(error, 'The practice save could not be confirmed. Check your connection.');
@@ -409,9 +423,11 @@ function renderWordList(practice: Practice, canPractice: boolean, shared?: Share
   });
 
   const lastSession = practice.completedSessions.at(-1);
-  if (lastSession) {
+  if (shared?.latestSession || lastSession) {
     find<HTMLElement>('#last-session').hidden = false;
-    find('#last-result').textContent = attemptResultText(lastSession.attempts);
+    find('#last-result').textContent = shared?.latestSession
+      ? resultText(shared.latestSession.correct, shared.latestSession.total)
+      : attemptResultText(lastSession!.attempts);
   }
 
   if (words.length) {
@@ -473,10 +489,7 @@ function createHistoryDate(value: Date, prefix = '') {
   return date;
 }
 
-function renderWeeklyReviews(practice: Practice) {
-  const weeks = weeklyReviewAccuracy(practice, new Date());
-  if (weeks.length < 2) return;
-
+function appendWeeklyReviews(weeks: ReturnType<typeof weeklyReviewAccuracy>) {
   find<HTMLElement>('#weekly-reviews').hidden = false;
   const list = find<HTMLOListElement>('#review-weeks');
   for (const { start, correct, total, isCurrentWeek } of weeks) {
@@ -502,35 +515,113 @@ function renderWeeklyReviews(practice: Practice) {
   }
 }
 
-function renderProgress(practice: Practice) {
-  renderWeeklyReviews(practice);
-  const sessions = [...practice.completedSessions]
-    .reverse()
-    .sort((first, second) => second.startedAt.getTime() - first.startedAt.getTime());
+function appendSessionResults(sessions: { startedAt: Date; result: string }[]) {
   if (!sessions.length) return;
 
   const history = find<HTMLOListElement>('#session-history');
   history.hidden = false;
   find<HTMLElement>('#no-completed-sessions').hidden = true;
-  for (const { startedAt, attempts } of sessions) {
+  for (const { startedAt, result } of sessions) {
     const row = document.createElement('li');
-    const result = document.createElement('strong');
-    result.textContent = attemptResultText(attempts);
-    row.append(createHistoryDate(startedAt), result);
+    const counts = document.createElement('strong');
+    counts.textContent = result;
+    row.append(createHistoryDate(startedAt), counts);
     history.append(row);
   }
 }
 
+function renderProgress(practice: Practice) {
+  const weeks = weeklyReviewAccuracy(practice, new Date());
+  if (weeks.length >= 2) appendWeeklyReviews(weeks);
+  const sessions = [...practice.completedSessions]
+    .reverse()
+    .sort((first, second) => second.startedAt.getTime() - first.startedAt.getTime());
+  appendSessionResults(
+    sessions.map(({ startedAt, attempts }) => ({ startedAt, result: attemptResultText(attempts) }))
+  );
+}
+
+function loadProgressPages<Item>(
+  older: HTMLButtonElement,
+  readPage: (before: string | null) => Promise<SharedProgressPage<Item>>,
+  display: (items: Item[], firstPage: boolean) => void
+) {
+  let nextBefore: string | null = null;
+  const load = async () => {
+    older.disabled = true;
+    try {
+      const result = await readPage(nextBefore);
+      if (!older.isConnected) return;
+      display(result.items, nextBefore === null);
+      nextBefore = result.nextBefore;
+      older.hidden = nextBefore === null;
+    } catch (error) {
+      if (older.isConnected) showSharedError(error, 'Progress could not be loaded.');
+    } finally {
+      older.disabled = false;
+    }
+  };
+  older.addEventListener('click', () => {
+    showError('');
+    void load();
+  });
+  return load();
+}
+
+function renderSharedProgress() {
+  const status = find<HTMLElement>('#progress-loading');
+  const empty = find<HTMLElement>('#no-completed-sessions');
+  status.hidden = false;
+  empty.hidden = true;
+  const sessions = loadProgressPages(find('#older-sessions'), readSharedSessionHistory, (items) => {
+    empty.hidden = items.length > 0;
+    appendSessionResults(
+      items.map(({ startedAt, correct, total }) => ({
+        startedAt: new Date(startedAt),
+        result: resultText(correct, total),
+      }))
+    );
+  });
+  const reviews = loadProgressPages(
+    find('#older-review-weeks'),
+    readSharedWeeklyReviews,
+    (items, firstPage) => {
+      if (firstPage && items.length < 2) return;
+      const current = startOfWeek(new Date()).toISOString();
+      appendWeeklyReviews(
+        items.map(({ start, correct, total }) => ({
+          start: new Date(start),
+          correct,
+          total,
+          isCurrentWeek: start === current,
+        }))
+      );
+    }
+  );
+  void Promise.all([sessions, reviews]).then(() => {
+    status.hidden = true;
+  });
+}
+
 function renderSession(practice: Practice, session: NonNullable<Practice['session']>) {
+  const sharedSession = sharedView?.session;
+  const sharedRevision = sharedView?.revision;
   const finish = find<HTMLButtonElement>('#finish');
-  if (sharedView) finish.hidden = true;
-  else
-    finish.addEventListener('click', () => {
-      const destination = session.startedFrom ?? 'word list';
-      const focus =
-        destination === 'progress' && session.attempts.length ? '#session-history-heading' : 'h1';
-      void saveAndRender(finishSession(practice), { viewAfterSave: destination, focus });
-    });
+  finish.addEventListener('click', () => {
+    if (sharedSession && sharedRevision) {
+      void saveSharedSessionAction({
+        kind: 'finish',
+        id: crypto.randomUUID(),
+        revision: sharedRevision,
+        sessionId: sharedSession.id,
+      });
+      return;
+    }
+    const destination = session.startedFrom ?? 'word list';
+    const focus =
+      destination === 'progress' && session.attempts.length ? '#session-history-heading' : 'h1';
+    void saveAndRender(finishSession(practice), { viewAfterSave: destination, focus });
+  });
 
   const fullscreen = find<HTMLButtonElement>('#fullscreen');
   if (
@@ -542,8 +633,6 @@ function renderSession(practice: Practice, session: NonNullable<Practice['sessio
   }
 
   const undo = find<HTMLButtonElement>('#undo');
-  const sharedSession = sharedView?.session;
-  const sharedRevision = sharedView?.revision;
   const undoAttemptId = sharedSession?.undoAttemptId;
   if (sharedSession && sharedRevision && undoAttemptId) {
     undo.hidden = false;
@@ -664,7 +753,6 @@ function render(focus?: string) {
   header.hidden = Boolean(reveal);
   navigation.hidden = false;
   viewButtons.session.disabled = !canPractice;
-  viewButtons.progress.hidden = Boolean(sharedView);
   for (const [destination, button] of Object.entries(viewButtons)) {
     if (view === destination) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
@@ -682,7 +770,8 @@ function render(focus?: string) {
     renderSession(practice, session);
   } else if (view === 'progress') {
     mountView('#progress-view');
-    renderProgress(practice);
+    if (sharedView) renderSharedProgress();
+    else renderProgress(practice);
   } else {
     mountView('#word-list-view');
     renderWordList(practice, canPractice, sharedView);

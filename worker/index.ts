@@ -1,4 +1,10 @@
-import { actionsPath, type SharedAction, practicePath } from '../src/shared-practice-contract';
+import {
+  actionsPath,
+  type SharedAction,
+  practicePath,
+  sessionHistoryPath,
+  weeklyReviewsPath,
+} from '../src/shared-practice-contract';
 import { hasAccess } from './access';
 import type { SharedPractice } from './shared-practice';
 
@@ -17,6 +23,21 @@ function json(data: unknown, status = 200, headers?: HeadersInit) {
 
 function invalid(message: string) {
   return json({ status: 'invalid', message }, 400);
+}
+
+function isInstant(value: string) {
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value;
+}
+
+function isTimeZone(value: string | null): value is string {
+  if (!value) return false;
+  try {
+    new Intl.DateTimeFormat('en-GB', { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function parseAction(request: Request): Promise<SharedAction | undefined> {
@@ -43,6 +64,7 @@ async function parseAction(request: Request): Promise<SharedAction | undefined> 
   if (kind === 'undo' && typeof attemptId === 'string') {
     return { kind, id, revision, sessionId, attemptId };
   }
+  if (kind === 'finish') return { kind, id, revision, sessionId };
 }
 
 export default {
@@ -52,10 +74,12 @@ export default {
       return json({ message: 'Sign in to view shared practice.' }, 401);
     }
 
-    if (url.pathname !== practicePath && url.pathname !== actionsPath) {
+    if (
+      ![practicePath, actionsPath, sessionHistoryPath, weeklyReviewsPath].includes(url.pathname)
+    ) {
       return json({ message: 'Page not found.' }, 404);
     }
-    const allow = url.pathname === practicePath ? 'GET' : 'POST';
+    const allow = url.pathname === actionsPath ? 'POST' : 'GET';
     if (request.method !== allow) {
       return json({ message: 'Method not allowed.' }, 405, { Allow: allow });
     }
@@ -67,6 +91,23 @@ export default {
     const namespace = ctx.exports
       .SharedPractice as unknown as DurableObjectNamespace<SharedPractice>;
     const practice = namespace.getByName('practice');
+    if (url.pathname === sessionHistoryPath) {
+      const before = url.searchParams.get('before');
+      if (before === null) return json(await practice.readSessionHistory(null));
+      const [startedAt, id, extra] = before.split('|');
+      if (extra !== undefined || !isInstant(startedAt) || !id || !/^[a-f0-9-]{36}$/i.test(id)) {
+        return invalid('Invalid Session history cursor.');
+      }
+      return json(await practice.readSessionHistory({ startedAt, id }));
+    }
+    if (url.pathname === weeklyReviewsPath) {
+      const timeZone = url.searchParams.get('timeZone');
+      const before = url.searchParams.get('before');
+      if (!isTimeZone(timeZone) || (before !== null && !isInstant(before))) {
+        return invalid('Invalid weekly review calendar or cursor.');
+      }
+      return json(await practice.readWeeklyReviews(timeZone, before));
+    }
     if (request.method === 'GET') return json(await practice.read());
 
     const action = await parseAction(request);

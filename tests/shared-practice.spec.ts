@@ -1,4 +1,9 @@
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { expect, type Page, test as base } from '@playwright/test';
+import { createEmptyCard, fsrs, Rating } from 'ts-fsrs';
 import { startSharedWorker } from '../bin/local-shared-worker';
 import { addWord } from './word-list-actions';
 
@@ -240,6 +245,201 @@ async function pauseNextSave(page: Page) {
   );
   return { requested, resume: () => release() };
 }
+
+test('either parent can finish the original Session once and see its result', async ({
+  page,
+  browser,
+  worker,
+}) => {
+  await page.context().setExtraHTTPHeaders(await worker.signIn('first-parent'));
+  await page.goto(worker.url);
+  await addWord(page, 'through');
+  await addWord(page, 'thought');
+  await page.getByRole('button', { name: 'Start session' }).click();
+  await page.getByRole('button', { name: 'Correct', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'thought' })).toBeVisible();
+
+  const otherParent = await browser.newContext({
+    extraHTTPHeaders: await worker.signIn('second-parent'),
+  });
+  try {
+    const otherPage = await otherParent.newPage();
+    await otherPage.goto(worker.url);
+    await otherPage.getByRole('button', { name: 'Resume session' }).click();
+    const finish = await pauseNextSave(page);
+    await page.getByRole('button', { name: 'Finish session' }).click();
+    await finish.requested;
+    try {
+      await otherPage.getByRole('button', { name: 'Finish session' }).click();
+      await expect(otherPage.getByRole('region', { name: 'Last session' })).toHaveText(
+        /1 of 1 correct/
+      );
+      await otherPage.getByRole('button', { name: 'Start session' }).click();
+      await expect(otherPage.getByRole('heading', { name: 'thought' })).toBeVisible();
+    } finally {
+      finish.resume();
+    }
+
+    await page.getByRole('button', { name: 'Review latest practice' }).click();
+    await expect(page.getByRole('heading', { name: 'thought' })).toBeVisible();
+    await page.getByRole('button', { name: 'Finish session' }).click();
+    await expect(page.getByRole('region', { name: 'Last session' })).toHaveText(/1 of 1 correct/);
+    await otherPage.reload();
+    await expect(otherPage.getByRole('button', { name: 'Start session' })).toBeVisible();
+    await expect(otherPage.getByRole('region', { name: 'Last session' })).toHaveText(
+      /1 of 1 correct/
+    );
+    for (const parent of [page, otherPage]) {
+      const progress = parent.getByRole('button', { name: 'Progress' });
+      await expect(progress).toBeVisible();
+      await progress.click();
+      const sessions = parent
+        .getByRole('region', { name: 'Session history' })
+        .getByRole('listitem');
+      await expect(sessions).toHaveCount(1);
+      await expect(sessions).toHaveText(/1 of 1 correct/);
+    }
+  } finally {
+    await otherParent.close();
+  }
+});
+
+async function seedProgress(storagePath: string) {
+  const seedWorker = await startSharedWorker({ storagePath });
+  try {
+    const response = await fetch(`${seedWorker.url}/api/practice`, {
+      headers: await seedWorker.signIn('fixture'),
+    });
+    if (!response.ok) throw new Error('Could not initialise local practice for the fixture.');
+  } finally {
+    await seedWorker.close();
+  }
+
+  const objectPath = join(storagePath, 'do');
+  const databases = (await readdir(objectPath, { recursive: true })).filter((path) =>
+    /[a-f0-9]{64}\.sqlite$/.test(path)
+  );
+  if (databases.length !== 1) throw new Error('Expected one disposable practice database.');
+  const database = new DatabaseSync(join(objectPath, databases[0]));
+  try {
+    database.exec('BEGIN');
+    const session = database.prepare(
+      'INSERT INTO completed_sessions (id, startedAt, correct, total) VALUES (?, ?, ?, 1)'
+    );
+    const attempt = database.prepare(
+      `INSERT INTO attempts (id, sessionId, spelling, correct, markedAt, review)
+       VALUES (?, ?, 'café', ?, ?, ?)`
+    );
+    const start = new Date('2025-01-06T12:00:00Z');
+    const card = fsrs().next(createEmptyCard(start), start, Rating.Good).card;
+    database
+      .prepare(
+        "INSERT INTO words (spelling, promptSentence, addedAt, card) VALUES ('café', '', ?, ?)"
+      )
+      .run(start.toISOString(), JSON.stringify(card));
+    let sessionSequence = 0;
+    const addSession = (markedAt: string, correct: number, review: number) => {
+      const sessionId = `00000000-0000-4000-8000-${String(++sessionSequence).padStart(12, '0')}`;
+      session.run(sessionId, markedAt, correct);
+      attempt.run(crypto.randomUUID(), sessionId, correct, markedAt, review);
+    };
+
+    for (let week = 0; week < 52; week++) {
+      const markedAt = new Date(start);
+      markedAt.setUTCDate(start.getUTCDate() + week * 7);
+      for (let sessionIndex = 0; sessionIndex < 20; sessionIndex++) {
+        addSession(markedAt.toISOString(), sessionIndex % 2, Number(week + sessionIndex > 0));
+      }
+    }
+    addSession('2026-06-28T22:55:00.000Z', 0, 1);
+    addSession('2026-06-28T23:05:00.000Z', 1, 1);
+    addSession('2026-06-29T00:05:00.000Z', 0, 1);
+    database.exec('COMMIT');
+  } finally {
+    database.close();
+  }
+}
+
+test('Progress pages older history and groups marked Reviews in the reader’s local weeks', async ({
+  browser,
+}) => {
+  const storagePath = await mkdtemp(join(tmpdir(), 'spelling-progress-'));
+  try {
+    await seedProgress(storagePath);
+    const worker = await startSharedWorker({ storagePath });
+    try {
+      const london = await browser.newContext({
+        timezoneId: 'Europe/London',
+        extraHTTPHeaders: await worker.signIn('first-parent'),
+      });
+      const utc = await browser.newContext({
+        timezoneId: 'UTC',
+        extraHTTPHeaders: await worker.signIn('second-parent'),
+      });
+      try {
+        const page = await london.newPage();
+        const progressRequests: URL[] = [];
+        page.on('request', (request) => {
+          const url = new URL(request.url());
+          if (url.pathname.startsWith('/api/practice/progress/')) progressRequests.push(url);
+        });
+        await page.goto(worker.url);
+        await expect(page.getByRole('region', { name: 'Last session' })).toHaveText(
+          /0 of 1 correct/
+        );
+        await addWord(page, 'cafe');
+        await page.getByRole('button', { name: 'Start session' }).click();
+        await expect(page.getByRole('heading', { name: 'cafe', exact: true })).toBeVisible();
+        await page.getByRole('button', { name: 'Incorrect', exact: true }).click();
+        await expect(page.getByRole('heading', { name: 'café', exact: true })).toBeVisible();
+        await page.getByRole('button', { name: 'Correct', exact: true }).click();
+        await expect(page.getByText('1 of 2 correct')).toBeVisible();
+        expect(progressRequests).toHaveLength(0);
+
+        await page.getByRole('button', { name: 'Progress' }).click();
+        const weekly = page.getByRole('region', { name: 'Weekly review accuracy' });
+        const weeks = weekly.getByRole('listitem');
+        await expect(weeks).toHaveCount(8);
+        await expect(weeks.nth(0)).toHaveText(/so far.*1 of 1 correct/);
+        await expect(weeks.nth(1)).toHaveText(/Week of 29 Jun 2026.*1 of 2 correct/);
+        await expect(weeks.nth(2)).toHaveText(/Week of 22 Jun 2026.*0 of 1 correct/);
+
+        const history = page.getByRole('region', { name: 'Session history' });
+        const sessions = history.getByRole('listitem');
+        await expect(sessions).toHaveCount(12);
+        await expect(sessions.nth(0)).toHaveText(/29 Jun 2026.*0 of 1 correct/);
+        await expect(sessions.nth(1)).toHaveText(/29 Jun 2026.*1 of 1 correct/);
+        await expect(sessions.nth(2)).toHaveText(/28 Jun 2026.*0 of 1 correct/);
+        await history.getByRole('button', { name: 'Show older sessions' }).click();
+        await expect(sessions).toHaveCount(24);
+        await expect(sessions.locator('time', { hasText: '29 Dec 2025' })).toHaveCount(20);
+        await expect(sessions.nth(23)).toHaveText(/22 Dec 2025.*1 of 1 correct/);
+
+        await weekly.getByRole('button', { name: 'Show older weeks' }).click();
+        await expect(weeks).toHaveCount(16);
+        await expect(weeks.nth(8)).toHaveText(/Week of 24 Nov 2025.*10 of 20 correct/);
+        expect(progressRequests).toHaveLength(4);
+        expect(progressRequests.slice(2).every((url) => url.searchParams.has('before'))).toBe(true);
+
+        const otherPage = await utc.newPage();
+        await otherPage.goto(worker.url);
+        await expect(otherPage.getByRole('button', { name: 'Resume session' })).toBeVisible();
+        await otherPage.getByRole('button', { name: 'Progress' }).click();
+        const otherWeeks = otherPage.getByRole('region', { name: 'Weekly review accuracy' });
+        const otherResults = otherWeeks.getByRole('listitem');
+        await expect(otherResults.nth(0)).toHaveText(/so far.*1 of 1 correct/);
+        await expect(otherResults.nth(1)).toHaveText(/Week of 29 Jun 2026.*0 of 1 correct/);
+        await expect(otherResults.nth(2)).toHaveText(/Week of 22 Jun 2026.*1 of 2 correct/);
+      } finally {
+        await Promise.all([london.close(), utc.close()]);
+      }
+    } finally {
+      await worker.close();
+    }
+  } finally {
+    await rm(storagePath, { recursive: true, force: true });
+  }
+});
 
 test('a stale mark or undo keeps its original target and leaves committed Attempts unchanged', async ({
   page,

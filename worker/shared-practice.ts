@@ -4,6 +4,7 @@ import {
   activeWords,
   addWord,
   findWord,
+  finishSession,
   markAttempt,
   nextScheduledReview,
   type Practice,
@@ -19,8 +20,10 @@ import type {
   SharedActionResult,
   SharedAttempt,
   SharedPracticeView,
+  SharedSessionSummary,
   UndoAction,
 } from '../src/shared-practice-contract';
+import { sessionHistoryPage, type SessionHistoryCursor, weeklyReviewPage } from './progress';
 
 export interface SharedPracticeBindings {
   CHECKPOINT_PHASE?: 'bootstrap' | 'live';
@@ -51,8 +54,9 @@ export class SharedPractice extends DurableObject<SharedPracticeBindings> {
     super(ctx, env);
     const { kv, sql } = ctx.storage;
     ctx.storage.transactionSync(() => {
-      if ((kv.get<number>('schemaVersion') ?? 0) >= 2) return;
-      sql.exec(`
+      const version = kv.get<number>('schemaVersion') ?? 0;
+      if (version < 2) {
+        sql.exec(`
         CREATE TABLE IF NOT EXISTS words (
           spelling TEXT PRIMARY KEY,
           promptSentence TEXT NOT NULL,
@@ -74,7 +78,21 @@ export class SharedPractice extends DurableObject<SharedPracticeBindings> {
         ) STRICT;
         CREATE INDEX attempts_session ON attempts (sessionId);
       `);
-      kv.put('schemaVersion', 2);
+      }
+      if (version < 3) {
+        sql.exec(`
+          CREATE TABLE completed_sessions (
+            sequence INTEGER PRIMARY KEY,
+            id TEXT NOT NULL UNIQUE,
+            startedAt TEXT NOT NULL,
+            correct INTEGER NOT NULL,
+            total INTEGER NOT NULL
+          ) STRICT;
+          CREATE INDEX completed_sessions_started ON completed_sessions (startedAt, id);
+          CREATE INDEX review_attempts_marked ON attempts (markedAt, correct) WHERE review = 1;
+        `);
+        kv.put('schemaVersion', 3);
+      }
     });
   }
 
@@ -149,12 +167,26 @@ export class SharedPractice extends DurableObject<SharedPracticeBindings> {
               undoAttemptId: session.undo ? (attempts.at(-1)?.id ?? null) : null,
             }
           : null,
+      latestSession:
+        this.ctx.storage.sql
+          .exec<SharedSessionSummary>(
+            'SELECT startedAt, correct, total FROM completed_sessions ORDER BY sequence DESC LIMIT 1'
+          )
+          .toArray()[0] ?? null,
       nextReviewAt: nextScheduledReview(practice, now)?.toISOString() ?? null,
     };
   }
 
   read(): SharedPracticeView {
     return this.view(this.readCurrent(), new Date());
+  }
+
+  readSessionHistory(before: SessionHistoryCursor | null) {
+    return sessionHistoryPage(this.ctx.storage.sql, before);
+  }
+
+  readWeeklyReviews(timeZone: string, before: string | null) {
+    return weeklyReviewPage(this.ctx.storage.sql, timeZone, before);
   }
 
   private writeSession(id: string, { startedAt, step, undo }: Session) {
@@ -219,6 +251,21 @@ export class SharedPractice extends DurableObject<SharedPracticeBindings> {
     return true;
   }
 
+  private saveCompletedSession(practice: Practice, sessionId: string) {
+    const { kv, sql } = this.ctx.storage;
+    const [completed] = finishSession(practice).completedSessions;
+    if (completed) {
+      sql.exec(
+        'INSERT INTO completed_sessions (id, startedAt, correct, total) VALUES (?, ?, ?, ?)',
+        sessionId,
+        completed.startedAt.toISOString(),
+        completed.attempts.filter(({ correct }) => correct).length,
+        completed.attempts.length
+      );
+    }
+    kv.delete('session');
+  }
+
   apply(action: SharedAction): SharedActionResult {
     const { kv, sql } = this.ctx.storage;
     return this.ctx.storage.transactionSync(() => {
@@ -247,6 +294,9 @@ export class SharedPractice extends DurableObject<SharedPracticeBindings> {
           if (!this.saveMark(current, action, now)) return conflict();
         } else if (action.kind === 'undo') {
           if (!this.saveUndo(current, action, now)) return conflict();
+        } else if (action.kind === 'finish') {
+          if (action.sessionId !== sessionId) return conflict();
+          this.saveCompletedSession(practice, sessionId);
         } else {
           if (action.sessionId !== sessionId) return conflict();
           const next = practice.session
