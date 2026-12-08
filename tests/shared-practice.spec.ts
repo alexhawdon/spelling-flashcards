@@ -1,4 +1,4 @@
-import { expect, test as base } from '@playwright/test';
+import { expect, type Page, test as base } from '@playwright/test';
 import { startSharedWorker } from '../bin/local-shared-worker';
 import { addWord } from './word-list-actions';
 
@@ -116,5 +116,214 @@ test('the shared practice API requires a current assertion and same-origin write
   const read = await request.get(readUrl, { headers: signedIn });
   expect(read.ok()).toBe(true);
   expect(read.headers()['cache-control']).toBe('private, no-store');
-  expect(await read.json()).toEqual({ revision: 'initial', words: [] });
+  expect(await read.json()).toEqual({
+    revision: 'initial',
+    words: [],
+    session: null,
+    nextReviewAt: null,
+  });
+});
+
+test('both parents can start together and resume at Read aloud after a reveal', async ({
+  page,
+  browser,
+  worker,
+}) => {
+  await page.context().setExtraHTTPHeaders(await worker.signIn('first-parent'));
+  await page.goto(worker.url);
+  await addWord(page, 'through', 'Walk through the gate.');
+
+  const otherParent = await browser.newContext({
+    extraHTTPHeaders: await worker.signIn('second-parent'),
+  });
+  try {
+    const otherPage = await otherParent.newPage();
+    await otherPage.goto(worker.url);
+
+    let pendingStarts = 0;
+    let releaseStarts: () => void;
+    const bothStarting = new Promise<void>((resolve) => {
+      releaseStarts = resolve;
+    });
+    for (const parent of [page, otherPage]) {
+      await parent.route(
+        '**/api/practice/actions',
+        async (route) => {
+          if (++pendingStarts === 2) releaseStarts();
+          await bothStarting;
+          await route.continue();
+        },
+        { times: 1 }
+      );
+    }
+
+    await Promise.all(
+      [page, otherPage].map((parent) =>
+        parent.getByRole('button', { name: 'Start session' }).click()
+      )
+    );
+    for (const parent of [page, otherPage]) {
+      await expect(parent.getByRole('heading', { name: 'through' })).toBeVisible();
+      await expect(parent.getByText('Read aloud')).toBeVisible();
+    }
+
+    await page.getByRole('button', { name: 'Show', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'through', exact: true })).toBeVisible();
+    await otherPage.reload();
+    await otherPage.getByRole('button', { name: 'Resume session' }).click();
+    await expect(otherPage.getByRole('heading', { name: 'through' })).toBeVisible();
+    await expect(otherPage.getByText('Walk through the gate.')).toBeVisible();
+    await expect(otherPage.getByText('Read aloud')).toBeVisible();
+  } finally {
+    await otherParent.close();
+  }
+});
+
+test('a mark, its next review and Undo follow the Session to another browser', async ({
+  page,
+  browser,
+  worker,
+}) => {
+  const otherParent = await browser.newContext({
+    extraHTTPHeaders: await worker.signIn('second-parent'),
+  });
+  try {
+    await page.context().setExtraHTTPHeaders(await worker.signIn('first-parent'));
+    await page.clock.setFixedTime(new Date('2001-01-01T00:00:00Z'));
+    await page.goto(worker.url);
+    await addWord(page, 'through');
+    await page.getByRole('button', { name: 'Start session' }).click();
+    const workerTimeBeforeMark = Date.now();
+    await page.getByRole('button', { name: 'Incorrect', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
+
+    const otherPage = await otherParent.newPage();
+    await otherPage.goto(worker.url);
+    await otherPage.getByRole('button', { name: 'Resume session' }).click();
+    await expect(otherPage.getByText('0 of 1 correct')).toBeVisible();
+    const nextReview = otherPage.getByText(/^Next review/).locator('time');
+    await expect(nextReview).toBeVisible();
+    const due = Date.parse((await nextReview.getAttribute('datetime')) ?? '');
+    expect(due).toBeGreaterThanOrEqual(workerTimeBeforeMark + 60_000);
+    expect(due).toBeLessThanOrEqual(Date.now() + 60_000);
+
+    await otherPage.getByRole('button', { name: 'Undo' }).click();
+    await expect(otherPage.getByRole('heading', { name: 'through' })).toBeVisible();
+    await expect(otherPage.getByRole('button', { name: 'Undo' })).toBeHidden();
+    await page.reload();
+    await page.getByRole('button', { name: 'Resume session' }).click();
+    await expect(page.getByRole('heading', { name: 'through' })).toBeVisible();
+    await page.getByRole('button', { name: 'Correct', exact: true }).click();
+    await expect(page.getByText('1 of 1 correct')).toBeVisible();
+  } finally {
+    await otherParent.close();
+  }
+});
+
+async function pauseNextSave(page: Page) {
+  let received: () => void;
+  let release: () => void;
+  const requested = new Promise<void>((resolve) => {
+    received = resolve;
+  });
+  const paused = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    '**/api/practice/actions',
+    async (route) => {
+      received();
+      await paused;
+      await route.continue();
+    },
+    { times: 1 }
+  );
+  return { requested, resume: () => release() };
+}
+
+test('a stale mark or undo keeps its original target and leaves committed Attempts unchanged', async ({
+  page,
+  browser,
+  worker,
+}) => {
+  await page.context().setExtraHTTPHeaders(await worker.signIn('first-parent'));
+  await page.goto(worker.url);
+  await addWord(page, 'through');
+  await addWord(page, 'thought');
+  await page.getByRole('button', { name: 'Start session' }).click();
+
+  const otherParent = await browser.newContext({
+    extraHTTPHeaders: await worker.signIn('second-parent'),
+  });
+  try {
+    const otherPage = await otherParent.newPage();
+    await otherPage.goto(worker.url);
+    await otherPage.getByRole('button', { name: 'Resume session' }).click();
+    await expect(otherPage.getByRole('heading', { name: 'through' })).toBeVisible();
+
+    const otherCorrect = otherPage.getByRole('button', { name: 'Correct', exact: true });
+    const review = page.getByRole('button', { name: 'Review latest practice' });
+    const mark = await pauseNextSave(page);
+    await page.getByRole('button', { name: 'Incorrect', exact: true }).click();
+    await mark.requested;
+    try {
+      await otherCorrect.click();
+      await expect(otherPage.getByRole('heading', { name: 'thought' })).toBeVisible();
+    } finally {
+      mark.resume();
+    }
+    await expect(review).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'through' })).toBeVisible();
+    await review.click();
+    await expect(page.getByRole('heading', { name: 'thought' })).toBeVisible();
+
+    const undo = await pauseNextSave(page);
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await undo.requested;
+    try {
+      await otherCorrect.click();
+      await expect(otherPage.getByText('2 of 2 correct')).toBeVisible();
+    } finally {
+      undo.resume();
+    }
+    await expect(review).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'thought' })).toBeVisible();
+    await review.click();
+    await expect(page.getByText('2 of 2 correct')).toBeVisible();
+  } finally {
+    await otherParent.close();
+  }
+});
+
+test('foreground refresh keeps a revealed Word until the parent reviews current practice', async ({
+  page,
+  browser,
+  worker,
+}) => {
+  await page.context().setExtraHTTPHeaders(await worker.signIn('first-parent'));
+  await page.goto(worker.url);
+  await addWord(page, 'through');
+  await addWord(page, 'thought');
+  await page.getByRole('button', { name: 'Start session' }).click();
+  await page.getByRole('button', { name: 'Show', exact: true }).click();
+
+  const otherParent = await browser.newContext({
+    extraHTTPHeaders: await worker.signIn('second-parent'),
+  });
+  try {
+    const otherPage = await otherParent.newPage();
+    await otherPage.goto(worker.url);
+    await otherPage.getByRole('button', { name: 'Resume session' }).click();
+    await otherPage.getByRole('button', { name: 'Correct', exact: true }).click();
+    await expect(otherPage.getByRole('heading', { name: 'thought' })).toBeVisible();
+
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(page.getByText('Practice changed on another device.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'through', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Review latest practice' }).click();
+    await expect(page.getByRole('heading', { name: 'thought' })).toBeVisible();
+    await expect(page.getByText('Read aloud')).toBeVisible();
+  } finally {
+    await otherParent.close();
+  }
 });

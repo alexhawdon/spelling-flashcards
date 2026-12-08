@@ -1,7 +1,7 @@
 import {
-  type AddWordAction,
-  type AddWordResult,
-  type SharedWordList,
+  type SharedAction,
+  type SharedActionResult,
+  type SharedPracticeView,
   actionsPath,
   practicePath,
 } from './shared-practice-contract';
@@ -21,20 +21,29 @@ async function requestPractice(path: string, options?: RequestInit) {
   return response;
 }
 
-export async function readSharedWordList(): Promise<SharedWordList> {
+export async function readSharedPractice(): Promise<SharedPracticeView> {
   const response = await requestPractice(practicePath);
   if (!response.ok) throw new Error('Shared practice could not be read.');
   return response.json();
 }
 
-export async function saveSharedWord(action: AddWordAction): Promise<AddWordResult> {
+export async function saveSharedAction(action: SharedAction): Promise<SharedActionResult> {
   const response = await requestPractice(actionsPath, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(action),
   });
-  if (!response.ok && response.status !== 400 && response.status !== 409) {
-    throw new Error('The Word save could not be confirmed.');
+  if (
+    !response.ok &&
+    response.status !== 400 &&
+    response.status !== 409 &&
+    response.status !== 503
+  ) {
+    throw new Error('The practice save could not be confirmed.');
   }
-  return response.json();
+  const result: SharedActionResult = await response.json();
+  if (response.status === 503 && result.status !== 'paused') {
+    throw new Error('The practice save could not be confirmed.');
+  }
+  return result;
 }

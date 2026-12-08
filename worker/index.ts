@@ -1,4 +1,4 @@
-import { actionsPath, type AddWordAction, practicePath } from '../src/shared-practice-contract';
+import { actionsPath, type SharedAction, practicePath } from '../src/shared-practice-contract';
 import { hasAccess } from './access';
 import { handleCheckpoint, type CheckpointBindings } from './checkpoint';
 import { checkpointPath } from './checkpoint-contract';
@@ -16,21 +16,30 @@ function invalid(message: string) {
   return json({ status: 'invalid', message }, 400);
 }
 
-async function parseAddWord(request: Request): Promise<AddWordAction | undefined> {
+async function parseAction(request: Request): Promise<SharedAction | undefined> {
   const value = await request.json().catch(() => undefined);
   if (!value || typeof value !== 'object') return;
-  const { kind, id, revision, spelling, promptSentence } = value as Record<string, unknown>;
-  if (
-    kind !== 'add word' ||
-    typeof id !== 'string' ||
-    !/^[a-f0-9-]{36}$/i.test(id) ||
-    typeof revision !== 'string' ||
-    typeof spelling !== 'string' ||
-    typeof promptSentence !== 'string'
-  )
+  const { kind, id, revision, spelling, promptSentence, sessionId, outcome, attemptId } =
+    value as Record<string, unknown>;
+  if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id) || typeof revision !== 'string')
     return;
-
-  return { kind, id, revision, spelling, promptSentence };
+  if (kind === 'add word' && typeof spelling === 'string' && typeof promptSentence === 'string') {
+    return { kind, id, revision, spelling, promptSentence };
+  }
+  if (kind === 'open session' && (typeof sessionId === 'string' || sessionId === null)) {
+    return { kind, id, revision, sessionId };
+  }
+  if (typeof sessionId !== 'string') return;
+  if (
+    kind === 'mark' &&
+    typeof spelling === 'string' &&
+    (outcome === 'correct' || outcome === 'incorrect')
+  ) {
+    return { kind, id, revision, sessionId, spelling, outcome };
+  }
+  if (kind === 'undo' && typeof attemptId === 'string') {
+    return { kind, id, revision, sessionId, attemptId };
+  }
 }
 
 export default {
@@ -62,10 +71,11 @@ export default {
     const practice = namespace.getByName('practice');
     if (request.method === 'GET') return json(await practice.read());
 
-    const action = await parseAddWord(request);
-    if (!action) return invalid('This Word could not be saved. Check the values and try again.');
+    const action = await parseAction(request);
+    if (!action)
+      return invalid('This practice action could not be saved. Check the values and try again.');
 
-    const result = await practice.add(action);
+    const result = await practice.apply(action);
     const status = { invalid: 400, conflict: 409, saved: 200, paused: 503 }[result.status];
     return json(result, status);
   },
