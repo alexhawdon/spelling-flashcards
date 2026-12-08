@@ -83,7 +83,7 @@ export async function validateBuildOutput(directory, target, { isolated = true }
   requireOutput(
     isDeepStrictEqual(config, {
       name: target.worker,
-      compatibilityDate: '2026-12-05',
+      compatibilityDate: '2026-11-30',
       compatibilityFlags: ['enable_ctx_exports'],
       workersDev: !target.preview,
       previewUrls: target.preview,

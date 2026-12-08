@@ -196,7 +196,7 @@ function workerOutput(t, change = () => {}) {
   };
   const config = {
     name: 'spelling-flashcards-preview',
-    compatibilityDate: '2026-12-05',
+    compatibilityDate: '2026-11-30',
     compatibilityFlags: ['enable_ctx_exports'],
     workersDev: false,
     previewUrls: true,
