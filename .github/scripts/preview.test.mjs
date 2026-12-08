@@ -294,15 +294,35 @@ const previewSettings = {
   ACCESS_AUDIENCE: buildTarget.audience,
   CLOUDFLARE_ACCOUNT_ID: '3'.repeat(32),
   CLOUDFLARE_API_TOKEN: 'preview-scoped-token',
+  GITHUB_REPOSITORY: 'owner/spelling-flashcards',
+  GH_TOKEN: 'github-read-token',
+  GITHUB_TOKEN: 'alternate-github-token',
+};
+const checkedJob = {
+  number: '30',
+  revision: merge,
+  runId: '20',
+  runAttempt: '1',
+  artifactId: '40',
+  repository,
 };
 
-function cloudflareHarness({ id = previewId, revision = previous, lostResponse = false } = {}) {
+function cloudflareHarness({
+  id = previewId,
+  revision = previous,
+  lostResponse = false,
+  pull = pr,
+  afterCloudflare,
+} = {}) {
   const operations = [];
+  const lookups = [];
   return {
     operations,
+    lookups,
     async request(url, init) {
       assert.equal(init.headers.Authorization, 'Bearer preview-scoped-token');
       const path = new URL(url).pathname.split('/').slice(-2).join('/');
+      lookups.push(path);
       if (path === `${id}/deployments`) {
         return Response.json({
           success: true,
@@ -331,7 +351,22 @@ function cloudflareHarness({ id = previewId, revision = previous, lostResponse =
       });
     },
     async command(executable, args, options) {
+      if (executable === 'gh') {
+        assert.equal(options.env.GH_TOKEN, 'github-read-token');
+        assert.equal(options.env.CLOUDFLARE_API_TOKEN, undefined);
+        const endpoint = args[3].replace('repos/owner/spelling-flashcards/', '');
+        const { currentPull = pull, currentArtifact = artifact } = afterCloudflare?.(lookups) ?? {};
+        const responses = {
+          'pulls/30': currentPull,
+          'actions/runs/20': run,
+          'actions/runs/20/artifacts': [{ artifacts: [currentArtifact] }],
+          [`git/commits/${merge}`]: { parents: [{ sha: previous }, { sha: head }] },
+        };
+        return JSON.stringify(responses[endpoint]);
+      }
       assert.equal(executable, 'cf');
+      assert.equal(options.env.GH_TOKEN, undefined);
+      assert.equal(options.env.GITHUB_TOKEN, undefined);
       if (args[1] === 'delete') {
         assert.deepEqual(args, [
           'previews',
@@ -370,18 +405,10 @@ test('an ordinary preview update reconciles a completed upload after losing the 
   const { publishPreview } = await import('./publish-preview.mjs');
   const { operations, ...dependencies } = cloudflareHarness({ lostResponse: true });
   const directory = workerOutput(t);
-  const result = await publishPreview(
-    { number: '30', revision: merge, directory },
-    previewSettings,
-    dependencies
-  );
+  const result = await publishPreview({ ...checkedJob, directory }, previewSettings, dependencies);
   assert.deepEqual(result, { previewId, deploymentId, stableUrl: previewUrl, deploymentUrl });
   assert.deepEqual(
-    await publishPreview(
-      { number: '30', revision: merge, directory },
-      previewSettings,
-      dependencies
-    ),
+    await publishPreview({ ...checkedJob, directory }, previewSettings, dependencies),
     result
   );
   assert.deepEqual(operations, ['upload checked Preview']);
@@ -390,7 +417,7 @@ test('an ordinary preview update reconciles a completed upload after losing the 
 test('a reset replaces the pinned Preview once while a retry keeps its replacement deployment', async (t) => {
   const { publishPreview } = await import('./publish-preview.mjs');
   const { operations, ...dependencies } = cloudflareHarness({ revision: merge });
-  const job = { number: '30', revision: merge, directory: workerOutput(t), resetId: previewId };
+  const job = { ...checkedJob, directory: workerOutput(t), resetId: previewId };
   const active = await publishPreview(job, previewSettings, dependencies);
   assert.equal(active.previewId, replacementId);
   assert.equal(active.stableUrl, previewUrl);
@@ -401,7 +428,7 @@ test('a reset replaces the pinned Preview once while a retry keeps its replaceme
 test('a reset cannot retire a differently identified Preview or proceed with invalid output', async (t) => {
   const { publishPreview } = await import('./publish-preview.mjs');
   const { operations, ...dependencies } = cloudflareHarness({ id: replacementId });
-  const job = { number: '30', revision: merge, directory: workerOutput(t), resetId: previewId };
+  const job = { ...checkedJob, directory: workerOutput(t), resetId: previewId };
   await assert.rejects(publishPreview(job, previewSettings, dependencies), /named Preview is now/);
   await assert.rejects(
     publishPreview(
@@ -423,9 +450,74 @@ test('cleanup verifies a closed PR and retires just its immutable Preview ID', a
   assert.deepEqual(await gate(t, ['closed', '30'], { pull: { ...pr, state: 'closed' } }), {
     closed: 'true',
   });
-  const { operations, ...dependencies } = cloudflareHarness();
+  const { operations, ...dependencies } = cloudflareHarness({ pull: { ...pr, state: 'closed' } });
   assert.equal(await retirePreview('30', previewSettings, dependencies), previewId);
   assert.equal(await retirePreview('30', previewSettings, dependencies), undefined);
+  assert.deepEqual(operations, ['retire previous Preview']);
+});
+
+test('an artifact replaced during the Cloudflare deployment lookup cannot be uploaded', async (t) => {
+  const { publishPreview } = await import('./publish-preview.mjs');
+  const { operations, ...dependencies } = cloudflareHarness({
+    afterCloudflare: (lookups) =>
+      lookups.some((path) => path.endsWith('/deployments'))
+        ? { currentArtifact: { ...artifact, id: 41 } }
+        : {},
+  });
+  assert.equal(
+    await publishPreview(
+      { ...checkedJob, directory: workerOutput(t) },
+      previewSettings,
+      dependencies
+    ),
+    undefined
+  );
+  assert.deepEqual(operations, []);
+});
+
+test('a PR closed during the Cloudflare lookup cannot reset its Preview', async (t) => {
+  const { publishPreview } = await import('./publish-preview.mjs');
+  const { operations, ...dependencies } = cloudflareHarness({
+    afterCloudflare: (lookups) =>
+      lookups.length ? { currentPull: { ...pr, state: 'closed' } } : {},
+  });
+  assert.equal(
+    await publishPreview(
+      { ...checkedJob, directory: workerOutput(t), resetId: previewId },
+      previewSettings,
+      dependencies
+    ),
+    undefined
+  );
+  assert.deepEqual(operations, []);
+});
+
+test('a PR reopening during the Cloudflare lookup keeps its Preview', async () => {
+  const { retirePreview } = await import('./publish-preview.mjs');
+  const { operations, ...dependencies } = cloudflareHarness({
+    pull: { ...pr, state: 'closed' },
+    afterCloudflare: (lookups) => (lookups.length ? { currentPull: pr } : {}),
+  });
+  assert.equal(await retirePreview('30', previewSettings, dependencies), undefined);
+  assert.deepEqual(operations, []);
+});
+
+test('a changed PR head between retirement and replacement prevents stale upload', async (t) => {
+  const { publishPreview } = await import('./publish-preview.mjs');
+  const { operations, ...dependencies } = cloudflareHarness({
+    afterCloudflare: (lookups) =>
+      lookups.includes(`previews/${previewId}`)
+        ? { currentPull: { ...pr, head: { ...pr.head, sha: previous } } }
+        : {},
+  });
+  assert.equal(
+    await publishPreview(
+      { ...checkedJob, directory: workerOutput(t), resetId: previewId },
+      previewSettings,
+      dependencies
+    ),
+    undefined
+  );
   assert.deepEqual(operations, ['retire previous Preview']);
 });
 

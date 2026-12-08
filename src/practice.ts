@@ -140,7 +140,7 @@ export function editWord(
   return { ...practice, words };
 }
 
-export function isRecentWord(word: Word, now: Date): boolean {
+export function isRecentWord(word: Pick<Word, 'addedAt'>, now: Date): boolean {
   if (!word.addedAt) return false;
   const age = now.getTime() - word.addedAt.getTime();
   return age >= 0 && age < recentWordWindowMs;

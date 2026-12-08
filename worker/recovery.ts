@@ -49,7 +49,8 @@ export async function handleRecovery(
   if (
     version.id !== command.activeVersion ||
     version.tag !== command.activeSha ||
-    (phase === 'verify' && command.operation !== 'status')
+    (phase === 'verify' && command.operation !== 'status' && command.operation !== 'inspect') ||
+    (phase === 'restore' && command.operation === 'inspect')
   )
     return response(409);
 
@@ -63,6 +64,9 @@ export async function handleRecovery(
         !result.writesPaused
       )
         return response(409);
+      return Response.json(result, { headers: { 'Cache-Control': 'private, no-store' } });
+    }
+    if (result.status === 'inspected' && command.operation === 'inspect') {
       return Response.json(result, { headers: { 'Cache-Control': 'private, no-store' } });
     }
     if (result.status === 'conflict') return response(409);

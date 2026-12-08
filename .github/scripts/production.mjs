@@ -1,8 +1,6 @@
-import { execFile } from 'node:child_process';
-import { appendFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
+import { appendFile, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import {
   checkpointPath,
   gitSha,
@@ -10,15 +8,11 @@ import {
   versionIdPattern,
 } from '../../worker/checkpoint-contract.ts';
 import { checkpointTarget } from '../../hosting-targets.ts';
+import { checkedRehearsal } from './rehearsal.mjs';
+import { command, publisherEnvironment } from './release-command.mjs';
 import { validateBuildOutput } from './validate-build.mjs';
 
-const execute = promisify(execFile);
-const cf = fileURLToPath(new URL('../../node_modules/.bin/cf', import.meta.url));
 const count = /^[1-9][0-9]*$/;
-
-export async function command(executable, args, options) {
-  return (await execute(executable === 'cf' ? cf : executable, args, options)).stdout;
-}
 
 function targetSettings(environment, env) {
   if (environment !== 'production' && environment !== 'rehearsal') {
@@ -100,7 +94,7 @@ async function requestCheckpoint(target, request, env, { activeVersion, activeSh
 
 export async function publish(
   environment,
-  directory,
+  artifact,
   env,
   { command: run = command, request = fetch } = {}
 ) {
@@ -110,10 +104,7 @@ export async function publish(
     GITHUB_SHA: incomingSha,
     GITHUB_RUN_ID: runId,
     GITHUB_RUN_ATTEMPT: runAttempt,
-    CHECKPOINT_CLIENT_SECRET: _checkpointSecret,
-    CLOUDFLARE_API_TOKEN: apiToken,
     GH_TOKEN: ghToken,
-    ...publicEnv
   } = env;
   if (
     !/^[\w.-]+\/[\w.-]+$/.test(repository ?? '') ||
@@ -124,58 +115,78 @@ export async function publish(
     throw new Error('Expected a checked Git revision and release run.');
   }
 
-  await validateBuildOutput(directory, target);
-  const ref = environment === 'production' ? 'main' : 'integration/shared-practice-41';
-  let current;
-  try {
-    current = JSON.parse(
-      await run('gh', ['api', `repos/${repository}/git/ref/heads/${ref}`], {
-        env: { ...publicEnv, GH_TOKEN: ghToken },
-      })
-    ).object?.sha;
-    if (!gitSha.test(current ?? '')) throw new Error();
-  } catch {
-    throw new Error('Could not confirm the current Git revision.');
-  }
-  if (current !== incomingSha) return;
-
-  const cfEnv = { ...publicEnv, CLOUDFLARE_API_TOKEN: apiToken, CF_SEND_TELEMETRY: 'false' };
-  const message = `${target.mode} run ${runId}`;
-  const active = await activeWorkerVersion(target, run, cfEnv);
-  if (active.activeSha === incomingSha && active.message === message) {
-    return active.activeVersion;
+  async function currentMain() {
+    try {
+      const current = JSON.parse(
+        await run('gh', ['api', `repos/${repository}/git/ref/heads/main`], {
+          env: { PATH: env.PATH, GH_TOKEN: ghToken },
+        })
+      ).object?.sha;
+      if (!gitSha.test(current ?? '')) throw new Error();
+      return current === incomingSha;
+    } catch {
+      throw new Error('Could not confirm the current Git revision.');
+    }
   }
 
-  await requestCheckpoint(target, request, env, active, {
-    operation: 'release',
-    incomingSha,
-    runId,
-    runAttempt,
-  });
+  async function publishChecked(directory, current) {
+    const cfEnv = publisherEnvironment(env);
+    const message =
+      environment === 'rehearsal'
+        ? `${target.mode} run ${runId} attempt ${runAttempt} artifact ${artifact}`
+        : `${target.mode} run ${runId}`;
+    const active = await activeWorkerVersion(target, run, cfEnv);
+    if (active.activeSha === incomingSha && active.message === message) {
+      return active.activeVersion;
+    }
 
-  await run(
-    'cf',
-    [
-      'deploy',
-      '--prebuilt',
-      '--mode',
-      target.mode,
-      '--tag',
+    await requestCheckpoint(target, request, env, active, {
+      operation: 'release',
       incomingSha,
-      '--message',
-      message,
-      '--no-provision',
-      '--quiet',
-    ],
-    { cwd: directory, env: cfEnv }
-  ).catch(() => {});
+      runId,
+      runAttempt,
+    });
 
-  // The response can be lost after the upload has reached Cloudflare.
-  const deployed = await activeWorkerVersion(target, run, cfEnv);
-  if (deployed.activeSha !== incomingSha || deployed.message !== message) {
-    throw new Error('Could not confirm the checked live deployment. Recheck before retrying.');
+    if (!(await current())) return;
+    await run(
+      'cf',
+      [
+        'deploy',
+        '--prebuilt',
+        '--mode',
+        target.mode,
+        '--tag',
+        incomingSha,
+        '--message',
+        message,
+        '--no-provision',
+        '--quiet',
+      ],
+      { cwd: directory, env: cfEnv }
+    ).catch(() => {});
+
+    // The response can be lost after the upload has reached Cloudflare.
+    const deployed = await activeWorkerVersion(target, run, cfEnv);
+    if (deployed.activeSha !== incomingSha || deployed.message !== message) {
+      throw new Error('Could not confirm the checked live deployment. Recheck before retrying.');
+    }
+    return deployed.activeVersion;
   }
-  return deployed.activeVersion;
+
+  if (environment === 'production') {
+    await validateBuildOutput(artifact, target);
+    if (await currentMain()) return publishChecked(artifact, currentMain);
+    return;
+  }
+  const checked = await checkedRehearsal(artifact, environment, env, run);
+  const staging = await mkdtemp(join(tmpdir(), 'spelling-rehearsal-publish-'));
+  try {
+    const directory = join(staging, 'site');
+    await checked.stage(directory);
+    if (await checked.current()) return await publishChecked(directory, checked.current);
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
 }
 
 export async function captureBaseline(
@@ -184,19 +195,22 @@ export async function captureBaseline(
   { command: run = command, request = fetch } = {}
 ) {
   const target = targetSettings(environment, env);
-  const { CHECKPOINT_CLIENT_SECRET: _checkpointSecret, GH_TOKEN: _ghToken, ...cfEnv } = env;
-  const active = await activeWorkerVersion(target, run, cfEnv);
+  const active = await activeWorkerVersion(target, run, publisherEnvironment(env));
   await requestCheckpoint(target, request, env, active, { operation: 'bootstrap-empty' });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   try {
-    const [operation, environment, directory] = process.argv.slice(2);
+    const [operation, environment, artifact] = process.argv.slice(2);
     if (operation === 'baseline') {
       await captureBaseline(environment, process.env);
       console.log('Saved the empty practice baseline.');
-    } else if (operation === 'publish' && directory) {
-      const version = await publish(environment, resolve(directory), process.env);
+    } else if (operation === 'publish' && artifact) {
+      const version = await publish(
+        environment,
+        environment === 'production' ? resolve(artifact) : artifact,
+        process.env
+      );
       const sha = process.env.GITHUB_SHA;
       const message = version
         ? `Git commit ${sha} is active as Cloudflare live version ${version}.`
@@ -207,7 +221,7 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
       console.log(message);
     } else {
       throw new Error(
-        'Expected publish <production|rehearsal> <directory> or baseline <production|rehearsal>.'
+        'Expected publish production <directory>, publish rehearsal <artifact ID>, or baseline <production|rehearsal>.'
       );
     }
   } catch (error) {

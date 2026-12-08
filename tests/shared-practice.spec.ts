@@ -11,6 +11,7 @@ import {
 } from '@playwright/test';
 import { createEmptyCard, fsrs, Rating } from 'ts-fsrs';
 import { startSharedWorker } from '../bin/local-shared-worker';
+import type { SharedAction, SharedPracticeView } from '../src/shared-practice-contract';
 import { addWord } from './word-list-actions';
 
 const test = base.extend<{ worker: Awaited<ReturnType<typeof startSharedWorker>> }>({
@@ -889,11 +890,11 @@ test('restore invalidates a pending retry even if the accepted action is present
     promptSentence: '',
     revision: 'initial',
     id: crypto.randomUUID(),
-  };
+  } as const;
   const recoveryOptions = { id: activeVersion, tag: activeSha };
   let worker = await startSharedWorker({ storagePath });
   const parents = async () => ({ ...(await worker.signIn('parent')), Origin: worker.url });
-  const save = async (action: typeof accepted) =>
+  const save = async (action: SharedAction) =>
     request.post(worker.url + practicePath + '/actions', {
       headers: await parents(),
       data: action,
@@ -903,7 +904,41 @@ test('restore invalidates a pending retry even if the accepted action is present
   try {
     expect((await save(accepted)).status()).toBe(200);
     expect((await save(accepted)).status()).toBe(200);
-    const original = await (await read()).json();
+    const opened = (
+      await (
+        await save({
+          kind: 'open session',
+          id: crypto.randomUUID(),
+          revision: (await (await read()).json()).revision,
+          sessionId: null,
+        })
+      ).json()
+    ).view as SharedPracticeView;
+    const sessionId = opened.session!.id;
+    const attemptId = crypto.randomUUID();
+    const marked = (
+      await (
+        await save({
+          kind: 'mark',
+          id: attemptId,
+          revision: opened.revision,
+          sessionId,
+          spelling: 'because',
+          outcome: 'correct',
+        })
+      ).json()
+    ).view as SharedPracticeView;
+    expect(
+      (
+        await save({
+          kind: 'finish',
+          id: crypto.randomUUID(),
+          revision: marked.revision,
+          sessionId,
+        })
+      ).status()
+    ).toBe(200);
+    const original = (await (await read()).json()) as SharedPracticeView;
     const unsaved = {
       ...accepted,
       spelling: 'between',
@@ -942,6 +977,8 @@ test('restore invalidates a pending retry even if the accepted action is present
     const { instanceId } = await paused.json();
     expect((await read()).status()).toBe(503);
     expect((await save(unsaved)).status()).toBe(503);
+    const spelling = { spelling: 'because', before: null };
+    expect((await recover('inspect', spelling)).status()).toBe(409);
     expect((await recover('finalize', { runId, instanceId })).status()).toBe(204);
     await worker.close();
 
@@ -957,6 +994,27 @@ test('restore invalidates a pending retry even if the accepted action is present
     });
     expect((await read()).status()).toBe(200);
     expect((await save(accepted)).status()).toBe(503);
+    const denied = await request.post(worker.url + recoveryPath, {
+      headers: await parents(),
+      data: { operation: 'inspect', objectId, activeVersion, activeSha, ...spelling },
+    });
+    expect(denied.status()).toBe(401);
+    const inspected = await recover('inspect', spelling);
+    expect(inspected.status()).toBe(200);
+    expect(inspected.headers()['cache-control']).toBe('private, no-store');
+    expect(await inspected.json()).toMatchObject({
+      status: 'inspected',
+      spelling: 'because',
+      word: { removed: false, reviewCard: { due: original.nextReviewAt } },
+      attempts: [{ id: attemptId, sessionId, spelling: 'because', correct: true, review: false }],
+      nextBefore: null,
+    });
+    expect(
+      await (await recover('inspect', { ...spelling, spelling: 'Because' })).json()
+    ).toMatchObject({
+      word: null,
+      attempts: [],
+    });
     await worker.close();
 
     worker = await startSharedWorker({ storagePath });

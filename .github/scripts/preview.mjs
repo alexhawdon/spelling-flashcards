@@ -1,29 +1,35 @@
-import { execFile } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
-import { promisify } from 'node:util';
+import { resolve } from 'node:path';
 import { gitSha } from '../../worker/checkpoint-contract.ts';
+import { command } from './release-command.mjs';
 
-const {
-  repository,
-  workflow_run: eventRun,
-  inputs,
-} = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
-const endpoint = `repos/${process.env.GITHUB_REPOSITORY}`;
-const [command, ...args] = process.argv.slice(2);
 const idPattern = /^[1-9][0-9]*$/;
 const artifactPattern = /^worker-preview-([0-9a-f]{40})$/;
+export const rehearsalBranch = 'integration/shared-practice-41';
 
-const execute = promisify(execFile);
+export function githubApi(env, run) {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(env.GITHUB_REPOSITORY ?? '')) {
+    throw new Error('Expected the GitHub repository.');
+  }
+  const endpoint = `repos/${env.GITHUB_REPOSITORY}`;
+  const github = (path, options, ...args) =>
+    run('gh', ['api', '--method', 'GET', path ? `${endpoint}/${path}` : endpoint, ...args], {
+      env: { PATH: env.PATH, GH_TOKEN: env.GH_TOKEN },
+      ...options,
+    });
 
-async function api(path, ...options) {
-  const { stdout } = await execute('gh', [
-    'api',
-    '--method',
-    'GET',
-    `${endpoint}/${path}`,
-    ...options,
-  ]);
-  return JSON.parse(stdout);
+  return {
+    async json(path, ...args) {
+      return JSON.parse(await github(path, undefined, ...args));
+    },
+    archive(id) {
+      if (!idPattern.test(id)) throw new Error('Expected a GitHub artifact ID.');
+      return github(`actions/artifacts/${id}/zip`, {
+        encoding: 'buffer',
+        maxBuffer: 16 * 1024 * 1024,
+      });
+    },
+  };
 }
 
 function output(values) {
@@ -32,7 +38,7 @@ function output(values) {
   }
 }
 
-function eligible(pr, run) {
+function eligible(pr, run, repository) {
   return (
     pr.state === 'open' &&
     pr.base.ref === 'main' &&
@@ -44,7 +50,7 @@ function eligible(pr, run) {
   );
 }
 
-async function matchesRevision(pr, checkedPull, revision) {
+async function matchesRevision(api, pr, checkedPull, revision) {
   // GitHub can regenerate a synthetic merge SHA without changing its parents.
   // Without a CI PR association, require GitHub's current merge SHA as well.
   if (checkedPull ? checkedPull.base.sha !== pr.base.sha : revision !== pr.merge_commit_sha) {
@@ -58,7 +64,7 @@ async function matchesRevision(pr, checkedPull, revision) {
   );
 }
 
-async function candidate({ runId, runAttempt, number }) {
+export async function candidate(api, repository, { runId, runAttempt, number, rehearsal }) {
   if (!idPattern.test(runId ?? '')) return;
   const run = await api(`actions/runs/${runId}`);
   if (
@@ -71,6 +77,7 @@ async function candidate({ runId, runAttempt, number }) {
     (runAttempt !== undefined && String(run.run_attempt) !== runAttempt) ||
     run.head_repository?.id !== repository.id ||
     run.actor.login === 'dependabot[bot]' ||
+    (rehearsal && run.head_branch !== rehearsalBranch) ||
     !gitSha.test(run.head_sha)
   )
     return;
@@ -100,17 +107,20 @@ async function candidate({ runId, runAttempt, number }) {
         `head=${repository.owner.login}:${run.head_branch}`
       );
   const pr = pulls.find(
-    (pull) => (!target || String(pull.number) === String(target)) && eligible(pull, run)
+    (pull) => (!target || String(pull.number) === String(target)) && eligible(pull, run, repository)
   );
   if (!pr) return;
 
+  const pattern = rehearsal
+    ? new RegExp(`^worker-${rehearsal}-([0-9a-f]{40})-${run.run_attempt}$`)
+    : artifactPattern;
   const pages = await api(`actions/runs/${runId}/artifacts`, '--paginate', '--slurp');
   const artifacts = pages
     .flatMap((page) => page.artifacts)
     .filter(
       ({ expired, name, workflow_run: source }) =>
         !expired &&
-        artifactPattern.test(name) &&
+        pattern.test(name) &&
         source?.id === run.id &&
         source.repository_id === repository.id &&
         source.head_repository_id === repository.id &&
@@ -122,58 +132,93 @@ async function candidate({ runId, runAttempt, number }) {
   }
 
   const [artifact] = artifacts;
-  const revision = artifact.name.match(artifactPattern)[1];
-  if (!(await matchesRevision(pr, checkedPull, revision))) return;
+  const revision = artifact.name.match(pattern)[1];
+  if (!(await matchesRevision(api, pr, checkedPull, revision))) return;
   if (!Number.isSafeInteger(pr.number) || !Number.isSafeInteger(artifact.id)) {
     throw new Error('Invalid GitHub PR or artifact identifier');
   }
+  // The run, artifact and merge lookups can outlast a PR update or close.
+  const current = await api(`pulls/${pr.number}`);
+  if (
+    current.number !== pr.number ||
+    !eligible(current, run, repository) ||
+    current.base.sha !== pr.base.sha ||
+    (!checkedPull && current.merge_commit_sha !== revision)
+  )
+    return;
+
   return {
     number: String(pr.number),
     revision,
     artifact_id: String(artifact.id),
     run_id: runId,
     run_attempt: String(run.run_attempt),
+    ...(rehearsal ? { digest: artifact.digest } : {}),
   };
 }
 
-if (command === 'resolve') {
-  if (inputs) {
-    const number = String(inputs.pr ?? '');
-    const runId = String(inputs.ci_run ?? '');
-    if (!idPattern.test(number) || !idPattern.test(runId)) {
-      throw new Error('Expected a PR number and the successful CI run ID.');
-    }
-    const result = await candidate({ number, runId });
-    if (!result) throw new Error('The selected CI run does not check the current eligible PR.');
-    output(result);
-  } else {
-    const result = await candidate({
-      runId: String(eventRun?.id),
-      runAttempt: String(eventRun?.run_attempt),
-    });
-    if (result) output(result);
-  }
-} else if (command === 'verify') {
-  const [number, revision, runId, runAttempt, artifactId] = args;
+export async function verifyPreview(
+  api,
+  repository,
+  { number, revision, runId, runAttempt, artifactId }
+) {
   if (
     ![number, runId, runAttempt, artifactId].every((id) => idPattern.test(id ?? '')) ||
     !gitSha.test(revision ?? '')
   ) {
     throw new Error('Invalid checked preview candidate.');
   }
-  const result = await candidate({ runId, runAttempt, number });
-  if (result?.revision === revision && result.artifact_id === artifactId) {
-    output({ publish: 'true' });
-  } else if (inputs) {
-    throw new Error(
-      'The checked Preview artifact or PR revision changed while awaiting publication.'
-    );
-  }
-} else if (command === 'closed') {
-  const [number] = args;
+  const result = await candidate(api, repository, { runId, runAttempt, number });
+  return result?.revision === revision && result.artifact_id === artifactId;
+}
+
+export async function closedPreview(api, number) {
   if (!idPattern.test(number ?? '')) throw new Error('Expected a PR number.');
   const pr = await api(`pulls/${number}`);
-  if (String(pr.number) === number && pr.state === 'closed') output({ closed: 'true' });
-} else {
-  throw new Error('Expected resolve, verify or closed.');
+  return String(pr.number) === number && pr.state === 'closed';
 }
+
+async function main() {
+  const env = process.env;
+  const {
+    repository,
+    workflow_run: eventRun,
+    inputs,
+  } = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
+  const { json: api } = githubApi(env, command);
+  const [operation, ...args] = process.argv.slice(2);
+  if (operation === 'resolve') {
+    if (inputs) {
+      const number = String(inputs.pr ?? '');
+      const runId = String(inputs.ci_run ?? '');
+      if (!idPattern.test(number) || !idPattern.test(runId)) {
+        throw new Error('Expected a PR number and the successful CI run ID.');
+      }
+      const result = await candidate(api, repository, { number, runId });
+      if (!result) throw new Error('The selected CI run does not check the current eligible PR.');
+      output(result);
+    } else {
+      const result = await candidate(api, repository, {
+        runId: String(eventRun?.id),
+        runAttempt: String(eventRun?.run_attempt),
+      });
+      if (result) output(result);
+    }
+  } else if (operation === 'verify') {
+    const [number, revision, runId, runAttempt, artifactId] = args;
+    if (await verifyPreview(api, repository, { number, revision, runId, runAttempt, artifactId })) {
+      output({ publish: 'true' });
+    } else if (inputs) {
+      throw new Error(
+        'The checked Preview artifact or PR revision changed while awaiting publication.'
+      );
+    }
+  } else if (operation === 'closed') {
+    const [number] = args;
+    if (await closedPreview(api, number)) output({ closed: 'true' });
+  } else {
+    throw new Error('Expected resolve, verify or closed.');
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) await main();

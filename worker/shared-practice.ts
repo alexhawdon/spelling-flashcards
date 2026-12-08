@@ -26,7 +26,8 @@ import type {
   WordAction,
 } from '../src/shared-practice-contract';
 import { capturePracticeCheckpoint } from './checkpoint';
-import { PracticeRecovery, practiceSchema, writeGeneration } from './practice-recovery';
+import { PracticeRecovery, writeGeneration } from './practice-recovery';
+import { currentPracticeSchema, initializePracticeSchema, practiceSchema } from './practice-schema';
 import type { RecoveryBindings } from './recovery';
 import type { RecoveryRequest } from './recovery-contract';
 import { sessionHistoryPage, type SessionHistoryCursor, weeklyReviewPage } from './progress';
@@ -61,48 +62,7 @@ export class SharedPractice extends DurableObject<RecoveryBindings> {
       this.recovery = new PracticeRecovery(ctx, env);
       return;
     }
-    const { kv, sql } = ctx.storage;
-    ctx.storage.transactionSync(() => {
-      const version = kv.get<number>('schemaVersion') ?? 0;
-      if (version < 2) {
-        sql.exec(`
-          CREATE TABLE IF NOT EXISTS words (
-            spelling TEXT PRIMARY KEY,
-            promptSentence TEXT NOT NULL,
-            addedAt TEXT NOT NULL
-          ) STRICT;
-          CREATE TABLE IF NOT EXISTS accepted_actions (
-            id TEXT PRIMARY KEY,
-            request TEXT NOT NULL
-          ) STRICT;
-          ALTER TABLE words ADD COLUMN card TEXT;
-          ALTER TABLE words ADD COLUMN removed INTEGER NOT NULL DEFAULT 0;
-          CREATE TABLE attempts (
-            id TEXT PRIMARY KEY,
-            sessionId TEXT NOT NULL,
-            spelling TEXT NOT NULL,
-            correct INTEGER NOT NULL,
-            markedAt TEXT NOT NULL,
-            review INTEGER NOT NULL
-          ) STRICT;
-          CREATE INDEX attempts_session ON attempts (sessionId);
-        `);
-      }
-      if (version < 3) {
-        sql.exec(`
-          CREATE TABLE completed_sessions (
-            sequence INTEGER PRIMARY KEY,
-            id TEXT NOT NULL UNIQUE,
-            startedAt TEXT NOT NULL,
-            correct INTEGER NOT NULL,
-            total INTEGER NOT NULL
-          ) STRICT;
-          CREATE INDEX completed_sessions_started ON completed_sessions (startedAt, id);
-          CREATE INDEX review_attempts_marked ON attempts (markedAt, correct) WHERE review = 1;
-        `);
-        kv.put('schemaVersion', 3);
-      }
-    });
+    initializePracticeSchema(ctx.storage);
   }
 
   async recover(command: RecoveryRequest) {
@@ -218,7 +178,8 @@ export class SharedPractice extends DurableObject<RecoveryBindings> {
   private canRead() {
     return (
       !this.recovery ||
-      (this.env.RECOVERY_PHASE === 'verify' && practiceSchema(this.ctx.storage) === 3)
+      (this.env.RECOVERY_PHASE === 'verify' &&
+        practiceSchema(this.ctx.storage) === currentPracticeSchema)
     );
   }
 

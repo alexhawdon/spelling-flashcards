@@ -1,8 +1,9 @@
-import { appendFile } from 'node:fs/promises';
+import { appendFile, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { audiencePattern, issuerPattern, previewWorkerName } from '../../hosting-targets.ts';
 import { gitSha, versionIdPattern } from '../../worker/checkpoint-contract.ts';
-import { command } from './production.mjs';
+import { closedPreview, githubApi, verifyPreview } from './preview.mjs';
+import { command, publisherEnvironment } from './release-command.mjs';
 import { validateBuildOutput } from './validate-build.mjs';
 
 const previewIdPattern = /^[0-9a-f]{32}$/;
@@ -83,15 +84,17 @@ async function retire(name, preview, api, run, env) {
 export async function retirePreview(number, env, { command: run = command, request = fetch } = {}) {
   const name = `pr-${number}`;
   if (!namePattern.test(name)) throw new Error('Expected a PR number.');
-  const { GH_TOKEN: _ghToken, ...cfEnv } = env;
+  const cfEnv = publisherEnvironment(env);
   const api = cloudflare(cfEnv, request);
   const preview = await getPreview(api, name);
-  if (preview) await retire(name, preview, api, run, cfEnv);
-  return preview?.id;
+  const { json } = githubApi(env, run);
+  if (!preview || !(await closedPreview(json, number))) return;
+  await retire(name, preview, api, run, cfEnv);
+  return preview.id;
 }
 
 export async function publishPreview(
-  { number, revision, directory, resetId },
+  { number, revision, directory, resetId, runId, runAttempt, artifactId, repository },
   env,
   { command: run = command, request = fetch } = {}
 ) {
@@ -104,7 +107,7 @@ export async function publishPreview(
     throw new Error('Expected a checked PR revision and a valid Preview ID for reset.');
   }
 
-  const { ACCESS_ISSUER: issuer, ACCESS_AUDIENCE: audience, GH_TOKEN: _ghToken, ...cfEnv } = env;
+  const { ACCESS_ISSUER: issuer, ACCESS_AUDIENCE: audience } = env;
   if (!issuerPattern.test(issuer ?? '') || !audiencePattern.test(audience ?? '')) {
     throw new Error('Expected the Preview Access issuer and audience.');
   }
@@ -116,13 +119,33 @@ export async function publishPreview(
     audience,
   });
 
+  const cfEnv = publisherEnvironment(env);
   const api = cloudflare(cfEnv, request);
+  const { json } = githubApi(env, run);
+  async function current() {
+    const eligible = await verifyPreview(json, repository, {
+      number,
+      revision,
+      runId,
+      runAttempt,
+      artifactId,
+    });
+    if (!eligible && env.PREVIEW_OPERATION) {
+      throw new Error(
+        'The checked Preview artifact or PR revision changed while awaiting publication.'
+      );
+    }
+    return eligible;
+  }
+
   let previous = await getPreview(api, name);
   if (resetId && previous?.id === resetId) {
+    if (!(await current())) return;
     await retire(name, previous, api, run, cfEnv);
     previous = await getPreview(api, name);
   }
   const before = await activeDeployment(api, previous);
+  if (!(await current())) return;
   if (before?.sha === revision && before.previewId !== resetId) {
     const { sha: _sha, ...active } = before;
     return active;
@@ -147,11 +170,11 @@ export async function publishPreview(
       name,
       '--quiet',
     ],
-    { cwd: directory, env: { ...cfEnv, GITHUB_SHA: revision, CF_SEND_TELEMETRY: 'false' } }
+    { cwd: directory, env: { ...cfEnv, GITHUB_SHA: revision } }
   ).catch(() => {});
 
-  const current = await getPreview(api, name);
-  const { sha, ...active } = (await activeDeployment(api, current)) ?? {};
+  const deployed = await getPreview(api, name);
+  const { sha, ...active } = (await activeDeployment(api, deployed)) ?? {};
   if (sha !== revision || active.previewId === resetId) {
     throw new Error(
       'Could not confirm the active checked Preview deployment. Recheck before retrying.'
@@ -169,17 +192,31 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
       const retired = await retirePreview(number, env);
       message = retired
         ? `Retired pr-${number} (${retired}) and its deployments.`
-        : `pr-${number} is already absent.`;
+        : `No closed PR Preview to retire for pr-${number}.`;
     } else if (operation === 'publish' && directory) {
+      const { repository } = JSON.parse(await readFile(env.GITHUB_EVENT_PATH, 'utf8'));
       const active = await publishPreview(
-        { number, revision, directory: resolve(directory), resetId },
+        {
+          number,
+          revision,
+          directory: resolve(directory),
+          resetId,
+          repository,
+          runId: env.CI_RUN_ID,
+          runAttempt: env.CI_RUN_ATTEMPT,
+          artifactId: env.ARTIFACT_ID,
+        },
         env
       );
-      if (env.GITHUB_OUTPUT) await appendFile(env.GITHUB_OUTPUT, `url=${active.stableUrl}\n`);
-      message = [
-        `Git commit \`${revision}\` is active in Preview \`${active.previewId}\`, deployment \`${active.deploymentId}\`.`,
-        `[Stable Preview URL](${active.stableUrl}) · [Deployment URL](${active.deploymentUrl})`,
-      ].join('\n\n');
+      if (active) {
+        if (env.GITHUB_OUTPUT) await appendFile(env.GITHUB_OUTPUT, `url=${active.stableUrl}\n`);
+        message = [
+          `Git commit \`${revision}\` is active in Preview \`${active.previewId}\`, deployment \`${active.deploymentId}\`.`,
+          `[Stable Preview URL](${active.stableUrl}) · [Deployment URL](${active.deploymentUrl})`,
+        ].join('\n\n');
+      } else {
+        message = `Skipped ${revision} because the checked PR revision or artifact is no longer current.`;
+      }
     } else {
       throw new Error(
         'Expected publish <PR number> <revision> <directory> [old Preview ID] or cleanup <PR number>.'

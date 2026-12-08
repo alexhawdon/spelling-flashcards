@@ -31,7 +31,6 @@ import {
   type SharedProgressPage,
   type SharedSessionAction,
   type WordAction,
-  practiceFromSharedView,
 } from './shared-practice-contract';
 import { openPracticeDatabase, PracticeChangedError, readPractice, savePractice } from './storage';
 import './style.css';
@@ -45,6 +44,9 @@ const reviewDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeS
 declare const __SHARED_PRACTICE__: boolean;
 
 type View = SessionStartView | 'session';
+type PracticeSource =
+  | { local: Practice; shared?: never }
+  | { shared: SharedPracticeView; local?: never };
 
 interface SaveOptions {
   viewAfterSave?: View;
@@ -428,14 +430,14 @@ async function saveSharedWord(action: WordAction, showSpellingError: (message: s
 }
 
 function renderWordList(
-  practice: Practice,
+  { local, shared }: PracticeSource,
+  words: Pick<Practice['words'][number], 'spelling' | 'promptSentence' | 'addedAt'>[],
   canPractice: boolean,
-  shared?: SharedPracticeView,
   draft?: WordDraft
 ) {
-  const words = activeWords(practice).reverse();
   const practiceButton = find<HTMLButtonElement>('#practice-button');
-  practiceButton.textContent = practice.session ? 'Resume session' : 'Start session';
+  practiceButton.textContent =
+    (shared?.session ?? local?.session) ? 'Resume session' : 'Start session';
   practiceButton.disabled = !canPractice;
   practiceButton.addEventListener('click', openSession);
 
@@ -497,8 +499,8 @@ function renderWordList(
     try {
       const now = new Date();
       const next = editing
-        ? editWord(practice, editing.originalSpelling, spelling.value, promptSentence.value, now)
-        : addWord(practice, spelling.value, promptSentence.value, now);
+        ? editWord(local, editing.originalSpelling, spelling.value, promptSentence.value, now)
+        : addWord(local, spelling.value, promptSentence.value, now);
       void saveAndRender(next, { viewAfterSave: 'word list', focus: '#spelling' });
     } catch (error) {
       showSpellingError((error as Error).message);
@@ -528,13 +530,13 @@ function renderWordList(
       );
       return;
     }
-    void saveAndRender(removeWord(practice, editing.originalSpelling), {
+    void saveAndRender(removeWord(local, editing.originalSpelling), {
       viewAfterSave: 'word list',
       focus: '#spelling',
     });
   });
 
-  const lastSession = practice.completedSessions.at(-1);
+  const lastSession = local?.completedSessions.at(-1);
   const lastResult = shared?.latestSession
     ? resultText(shared.latestSession.correct, shared.latestSession.total)
     : lastSession && attemptResultText(lastSession.attempts);
@@ -548,7 +550,7 @@ function renderWordList(
     find<HTMLElement>('#empty-list').hidden = true;
     const list = find<HTMLUListElement>('#word-list');
     list.hidden = false;
-    for (const word of words) {
+    for (const word of [...words].reverse()) {
       const item = document.createElement('li');
       const details = document.createElement('div');
       const text = document.createElement('strong');
@@ -713,9 +715,12 @@ function renderSharedProgress() {
   });
 }
 
-function renderSession(practice: Practice, session: NonNullable<Practice['session']>) {
-  const sharedSession = sharedView?.session;
-  const sharedRevision = sharedView?.revision;
+function renderSession(
+  { local, shared }: PracticeSource,
+  session: NonNullable<Practice['session'] | SharedPracticeView['session']>
+) {
+  const sharedSession = shared?.session;
+  const sharedRevision = shared?.revision;
   const finish = find<HTMLButtonElement>('#finish');
   finish.addEventListener('click', () => {
     if (sharedSession && sharedRevision) {
@@ -727,10 +732,11 @@ function renderSession(practice: Practice, session: NonNullable<Practice['sessio
       });
       return;
     }
-    const destination = session.startedFrom ?? 'word list';
+    if (!local?.session) return;
+    const destination = local.session.startedFrom ?? 'word list';
     const focus =
       destination === 'progress' && session.attempts.length ? '#session-history-heading' : 'h1';
-    void saveAndRender(finishSession(practice), { viewAfterSave: destination, focus });
+    void saveAndRender(finishSession(local), { viewAfterSave: destination, focus });
   });
 
   const fullscreen = find<HTMLButtonElement>('#fullscreen');
@@ -757,11 +763,11 @@ function renderSession(practice: Practice, session: NonNullable<Practice['sessio
           attemptId: undoAttemptId,
         })
     );
-  } else if (!sharedView && session.undo) {
+  } else if (local?.session?.undo) {
     undo.hidden = false;
     undo.addEventListener(
       'click',
-      () => void saveAndRender(undoAttempt(practice, new Date()), { retryAction: 'undo' })
+      () => void saveAndRender(undoAttempt(local, new Date()), { retryAction: 'undo' })
     );
   }
 
@@ -775,9 +781,9 @@ function renderSession(practice: Practice, session: NonNullable<Practice['sessio
       detail.textContent = attemptResultText(session.attempts);
       detail.hidden = false;
     }
-    const due = sharedView
-      ? sharedView.nextReviewAt && new Date(sharedView.nextReviewAt)
-      : nextScheduledReview(practice, new Date());
+    const due = shared
+      ? shared.nextReviewAt && new Date(shared.nextReviewAt)
+      : nextScheduledReview(local, new Date());
     if (due) {
       const time = find<HTMLTimeElement>('#next-review time');
       time.dateTime = due.toISOString();
@@ -790,7 +796,9 @@ function renderSession(practice: Practice, session: NonNullable<Practice['sessio
   const { spelling } = session.step;
   heading.textContent = spelling;
   stage.textContent = 'Read aloud';
-  const word = findWord(practice, spelling);
+  const word = shared
+    ? shared.words.find((word) => word.spelling === spelling)
+    : findWord(local, spelling);
   if (word?.promptSentence) {
     detail.textContent = word.promptSentence;
     detail.hidden = false;
@@ -798,11 +806,11 @@ function renderSession(practice: Practice, session: NonNullable<Practice['sessio
   find<HTMLElement>('#practice-actions').hidden = false;
   find('#reveal').addEventListener('click', () => {
     if (saving) return;
-    if (sharedView) {
+    if (shared) {
       sharedReveal = true;
       render();
     } else {
-      void saveAndRender(setPromptStep(practice, 'reveal'));
+      void saveAndRender(setPromptStep(local, 'reveal'));
     }
   });
   for (const outcome of ['correct', 'incorrect'] as const) {
@@ -816,22 +824,22 @@ function renderSession(practice: Practice, session: NonNullable<Practice['sessio
           spelling,
           outcome,
         });
-      } else {
-        void saveAndRender(markAttempt(practice, outcome, new Date()), { retryAction: outcome });
+      } else if (local) {
+        void saveAndRender(markAttempt(local, outcome, new Date()), { retryAction: outcome });
       }
     });
   }
 }
 
-function renderReveal(practice: Practice, spelling: string) {
+function renderReveal({ local, shared }: PracticeSource, spelling: string) {
   const button = find<HTMLButtonElement>('#return-to-prompt');
   button.textContent = spelling;
   const returnToPrompt = () => {
-    if (sharedView) {
+    if (shared) {
       sharedReveal = false;
       render('#reveal');
     } else {
-      void saveAndRender(setPromptStep(practice, 'prompt'), {
+      void saveAndRender(setPromptStep(local, 'prompt'), {
         viewAfterSave: 'session',
         focus: '#reveal',
       });
@@ -855,12 +863,20 @@ function mountView(templateId: string) {
 
 function render(focus?: string, wordDraft?: WordDraft) {
   currentWordDraft = undefined;
-  const practice = sharedView ? practiceFromSharedView(sharedView) : saved.practice;
-  const session = view === 'session' ? practice.session : null;
+  const source: PracticeSource = sharedView ? { shared: sharedView } : { local: saved.practice };
+  const practiceSession = source.shared ? source.shared.session : source.local.session;
+  const session = view === 'session' ? practiceSession : null;
   const step = session?.step;
   const reveal =
     step && step.name !== 'caught up' && (sharedReveal || step.name === 'reveal') ? step : null;
-  const canPractice = Boolean(practice.session) || activeWords(practice).length > 0;
+  const words = source.shared
+    ? source.shared.words.map(({ spelling, promptSentence, addedAt }) => ({
+        spelling,
+        promptSentence,
+        addedAt: new Date(addedAt),
+      }))
+    : activeWords(source.local);
+  const canPractice = Boolean(practiceSession) || words.length > 0;
   header.hidden = Boolean(reveal);
   navigation.hidden = false;
   viewButtons.session.disabled = !canPractice;
@@ -872,20 +888,20 @@ function render(focus?: string, wordDraft?: WordDraft) {
 
   if (reveal) {
     mountView('#reveal-view');
-    renderReveal(practice, reveal.spelling);
+    renderReveal(source, reveal.spelling);
     if (staleSharedView) showSharedConflict();
     return;
   }
   if (session) {
     mountView('#session-view');
-    renderSession(practice, session);
+    renderSession(source, session);
   } else if (view === 'progress') {
     mountView('#progress-view');
-    if (sharedView) renderSharedProgress();
-    else renderProgress(practice);
+    if (source.shared) renderSharedProgress();
+    else renderProgress(source.local);
   } else {
     mountView('#word-list-view');
-    renderWordList(practice, canPractice, sharedView, wordDraft);
+    renderWordList(source, words, canPractice, wordDraft);
   }
   syncFullscreen();
   if (staleSharedView) showSharedConflict();

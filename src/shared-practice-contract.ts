@@ -97,20 +97,3 @@ export type SharedActionResult =
   | { status: 'saved' | 'conflict'; view: SharedPracticeView }
   | { status: 'invalid'; message: string }
   | { status: 'paused'; message: string };
-
-export function practiceFromSharedView({ words, session }: SharedPracticeView): Practice {
-  return {
-    words: words.map((word) => ({ ...word, addedAt: new Date(word.addedAt), card: null })),
-    session: session && {
-      startedAt: new Date(session.startedAt),
-      step: session.step,
-      attempts: session.attempts.map(({ spelling, correct, markedAt }) => ({
-        spelling,
-        correct,
-        markedAt: new Date(markedAt),
-      })),
-      undo: session.undoAttemptId ? { previousCard: null } : null,
-    },
-    completedSessions: [],
-  };
-}

@@ -1,14 +1,13 @@
 import type { RecoveryBindings } from './recovery.ts';
-import type { RecoveryRequest, RecoveryResult } from './recovery-contract.ts';
+import type { RecoveryInspection, RecoveryRequest, RecoveryResult } from './recovery-contract.ts';
+import { bookmarkRetentionSeconds, type PracticeBookmark } from './practice-bookmark.ts';
+import {
+  currentPracticeSchema,
+  isPracticeSchemaVersion,
+  practiceSchema,
+} from './practice-schema.ts';
 
-interface BookmarkRecord {
-  bookmark: string;
-  capturedAt: string;
-  objectId: string;
-  schemaVersion: number | null;
-}
-
-interface RecoveryRecord extends BookmarkRecord {
+interface RecoveryRecord extends PracticeBookmark {
   activeVersion: string;
   activeSha: string;
   runId: string;
@@ -17,14 +16,60 @@ interface RecoveryRecord extends BookmarkRecord {
   targetSchemaVersion: number | null;
 }
 
-const retention = 2_592_000;
 const generationKey = 'writeGeneration';
 const runKey = 'finalizedRecoveryRun';
 const recordKey = (runId: string, kind: 'original' | 'return') => `recovery:${runId}:${kind}`;
 
-export function practiceSchema(storage: DurableObjectStorage) {
-  const value = storage.kv.get<number>('schemaVersion');
-  return value && Number.isInteger(value) && value > 0 ? value : null;
+function inspectWord(sql: SqlStorage, spelling: string, before: number | null): RecoveryInspection {
+  const stored = sql
+    .exec<{ promptSentence: string; addedAt: string; removed: number; card: string | null }>(
+      'SELECT promptSentence, addedAt, removed, card FROM words WHERE spelling = ?',
+      spelling
+    )
+    .toArray()[0];
+
+  // Schema 3 has no spelling index. Seek through a fixed window of row IDs
+  // and return only matches, including older Attempts of a removed spelling.
+  const attempts = sql
+    .exec<{
+      rowid: number;
+      id: string;
+      sessionId: string;
+      spelling: string;
+      correct: number;
+      markedAt: string;
+      review: number;
+    }>(
+      `SELECT rowid, id, sessionId, spelling, correct, markedAt, review FROM attempts
+       ${before === null ? '' : 'WHERE rowid < ?'} ORDER BY rowid DESC LIMIT 65`,
+      ...(before === null ? [] : [before])
+    )
+    .toArray();
+  const hasOlder = attempts.length === 65;
+  if (hasOlder) attempts.pop();
+  return {
+    status: 'inspected',
+    spelling,
+    word: stored
+      ? {
+          promptSentence: stored.promptSentence,
+          addedAt: stored.addedAt,
+          removed: Boolean(stored.removed),
+          reviewCard: stored.card === null ? null : JSON.parse(stored.card),
+        }
+      : null,
+    attempts: attempts
+      .filter((attempt) => attempt.spelling === spelling)
+      .map(({ id, sessionId, markedAt, correct, review }) => ({
+        id,
+        sessionId,
+        spelling,
+        markedAt,
+        correct: Boolean(correct),
+        review: Boolean(review),
+      })),
+    nextBefore: hasOlder ? (attempts.at(-1)?.rowid ?? null) : null,
+  };
 }
 
 export function writeGeneration(storage: DurableObjectStorage) {
@@ -74,6 +119,13 @@ export class PracticeRecovery {
       };
     }
 
+    if (command.operation === 'inspect') {
+      if (phase !== 'verify' || schemaVersion !== currentPracticeSchema) {
+        return { status: 'conflict' };
+      }
+      return inspectWord(storage.sql, command.spelling, command.before);
+    }
+
     if (phase !== 'restore' || command.instanceId !== this.instanceId || this.busy) {
       return { status: 'conflict' };
     }
@@ -89,18 +141,17 @@ export class PracticeRecovery {
         const originalKey = recordKey(command.runId, 'original');
         const returnKey = recordKey(command.runId, 'return');
         if (await kv.get(originalKey)) return { status: 'conflict' };
-        const selected = await kv.get<BookmarkRecord>(command.sourceKey, 'json');
+        const selected = await kv.get<PracticeBookmark>(command.sourceKey, 'json');
         const age = Date.now() - Date.parse(selected?.capturedAt ?? '');
         if (
           !selected ||
           typeof selected.bookmark !== 'string' ||
           !selected.bookmark ||
           selected.objectId !== objectId ||
-          (selected.schemaVersion !== null &&
-            (!Number.isInteger(selected.schemaVersion) || selected.schemaVersion < 1)) ||
+          (selected.schemaVersion !== null && !isPracticeSchemaVersion(selected.schemaVersion)) ||
           !Number.isFinite(age) ||
           age < 0 ||
-          age >= retention * 1000
+          age >= bookmarkRetentionSeconds * 1000
         )
           return { status: 'conflict' };
 
@@ -118,14 +169,16 @@ export class PracticeRecovery {
           sourceKey: command.sourceKey,
           targetSchemaVersion: selected.schemaVersion,
         };
-        await kv.put(originalKey, JSON.stringify(record), { expirationTtl: retention });
+        await kv.put(originalKey, JSON.stringify(record), {
+          expirationTtl: bookmarkRetentionSeconds,
+        });
 
         // The next runtime instance may apply PITR as soon as scheduling succeeds.
         this.attempted = true;
         const undo = await storage.onNextSessionRestoreBookmark(selected.bookmark);
         if (!undo) return { status: 'unavailable' };
         await kv.put(returnKey, JSON.stringify({ ...record, bookmark: undo }), {
-          expirationTtl: retention,
+          expirationTtl: bookmarkRetentionSeconds,
         });
         this.scheduledRunId = command.runId;
         return { status: 'scheduled' };

@@ -142,16 +142,7 @@ export async function validateBuildOutput(directory, target, { isolated = true }
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   const [directory, environment, scope] = process.argv.slice(2);
   const preview = environment === 'preview';
-  requireOutput(
-    directory &&
-      (preview ||
-        ['production', 'rehearsal'].some((target) =>
-          ['', '-bootstrap', '-recovery', '-recovery-verify'].some(
-            (suffix) => environment === `${target}${suffix}`
-          )
-        )),
-    'expected a directory and target'
-  );
+  requireOutput(directory && environment, 'expected a directory and target');
   const { ACCESS_ISSUER: issuer, ACCESS_AUDIENCE: audience } = process.env;
   requireOutput(
     issuerPattern.test(issuer ?? '') && audiencePattern.test(audience ?? ''),

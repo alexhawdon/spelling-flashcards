@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { publish } from './production.mjs';
+import { command } from './release-command.mjs';
+import { checkedRehearsal } from './rehearsal.mjs';
 
 const activeVersion = '12345678-abcd-4321-abcd-123456789abc';
 const activeSha = 'a'.repeat(40);
@@ -26,6 +29,8 @@ const settings = {
   GITHUB_SHA: incomingSha,
   GITHUB_RUN_ID: '1872',
   GITHUB_RUN_ATTEMPT: '2',
+  GH_TOKEN: 'test-only-github',
+  GITHUB_TOKEN: 'test-only-alternate-github',
 };
 
 async function artifact(t, modify = () => {}) {
@@ -72,6 +77,7 @@ async function artifact(t, modify = () => {}) {
 
 function harness({
   head = incomingSha,
+  headAfterCheckpoint = head,
   deployments = [{ versions: [{ version_id: activeVersion, percentage: 100 }] }],
   version = { id: activeVersion, annotations: { 'workers/tag': activeSha } },
   checkpointStatus = 204,
@@ -88,10 +94,13 @@ function harness({
         assert.equal(env.CLOUDFLARE_API_TOKEN, undefined);
         assert.equal(env.CHECKPOINT_CLIENT_SECRET, undefined);
         calls.push('check Git revision');
-        return JSON.stringify({ object: { sha: head } });
+        const sha = calls.includes('request checkpoint') ? headAfterCheckpoint : head;
+        return JSON.stringify({ object: { sha } });
       }
       assert.equal(executable, 'cf');
       assert.equal(env.CHECKPOINT_CLIENT_SECRET, undefined);
+      assert.equal(env.GH_TOKEN, undefined);
+      assert.equal(env.GITHUB_TOKEN, undefined);
       if (args[1] === 'deployments') {
         assert.deepEqual(args, [
           'workers',
@@ -184,6 +193,7 @@ test('publishes the checked Worker only after the current revision receives a sa
     'identify active deployment',
     'identify active Git SHA',
     'request checkpoint',
+    'check Git revision',
     'publish checked Worker',
     'identify active deployment',
     'identify active Git SHA',
@@ -194,6 +204,18 @@ test('a stale Git revision never uses a Cloudflare credential', async (t) => {
   const { calls, ...dependencies } = harness({ head: activeSha });
   assert.equal(await publish('production', await artifact(t), settings, dependencies), undefined);
   assert.deepEqual(calls, ['check Git revision']);
+});
+
+test('a main update while capturing the checkpoint prevents the upload', async (t) => {
+  const { calls, ...dependencies } = harness({ headAfterCheckpoint: activeSha });
+  assert.equal(await publish('production', await artifact(t), settings, dependencies), undefined);
+  assert.deepEqual(calls, [
+    'check Git revision',
+    'identify active deployment',
+    'identify active Git SHA',
+    'request checkpoint',
+    'check Git revision',
+  ]);
 });
 
 test('rejects unchecked target bindings or a paused build before using credentials', async (t) => {
@@ -310,6 +332,150 @@ test('rehearsal refuses to reuse a production credential or namespace', async (t
     );
     assert.deepEqual(calls, []);
   }
+});
+
+test('rehearsal stages only the exact digest of the current successful PR artifact', async (t) => {
+  const env = {
+    ...settings,
+    PRODUCTION_AUDIENCE: '1'.repeat(64),
+    PRODUCTION_CHECKPOINT_UNPROVISIONED: 'true',
+    WORKER_ORIGIN: 'https://spelling-flashcards-rehearsal.example.workers.dev',
+  };
+  const source = await artifact(t, ({ root, config }) => {
+    root.buildContext.mode = 'shared-rehearsal';
+    config.name = 'spelling-flashcards-rehearsal';
+  });
+  const output = join(source, '.cloudflare', 'output', 'v1');
+  const zip = join(source, 'checked.zip');
+  await command('zip', ['-qr', zip, 'config.json', 'workers'], { cwd: output });
+  const archive = await readFile(zip);
+  const workerModule = 'workers/default/bundle/index.js';
+  await writeFile(join(output, workerModule), 'export default { changed: true };');
+  const changedZip = join(source, 'changed.zip');
+  await command('zip', ['-qr', changedZip, 'config.json', 'workers'], { cwd: output });
+
+  const branch = 'integration/shared-practice-41';
+  const repository = { id: 10, owner: { login: 'alexhawdon' } };
+  const pr = {
+    number: 11,
+    state: 'open',
+    user: { login: 'alexhawdon' },
+    base: { repo: repository, ref: 'main', sha: activeSha },
+    head: { repo: repository, ref: branch, sha: 'd'.repeat(40) },
+  };
+  const workflow = {
+    id: 1872,
+    run_attempt: 2,
+    event: 'pull_request',
+    path: '.github/workflows/ci.yml',
+    status: 'completed',
+    conclusion: 'success',
+    head_repository: repository,
+    head_branch: branch,
+    head_sha: pr.head.sha,
+    actor: pr.user,
+    pull_requests: [pr],
+  };
+  const site = {
+    id: 23,
+    name: `worker-rehearsal-${incomingSha}-2`,
+    expired: false,
+    digest: `sha256:${createHash('sha256').update(archive).digest('hex')}`,
+    workflow_run: {
+      id: workflow.id,
+      repository_id: repository.id,
+      head_repository_id: repository.id,
+      head_branch: branch,
+      head_sha: workflow.head_sha,
+    },
+  };
+  let bytes = archive;
+  let pull = pr;
+  let published;
+  let checkpoints = 0;
+  const liveMessage = 'shared-rehearsal run 1872 attempt 2 artifact 23';
+  async function run(executable, args, options) {
+    assert.equal(options.env.CHECKPOINT_CLIENT_SECRET, undefined);
+    if (executable === 'cf') {
+      assert.equal(options.env.GH_TOKEN, undefined);
+      assert.equal(options.env.CLOUDFLARE_API_TOKEN, settings.CLOUDFLARE_API_TOKEN);
+      const id = published ? incomingVersionId : activeVersion;
+      if (args[1] === 'deployments') {
+        return JSON.stringify({
+          deployments: [{ versions: [{ version_id: id, percentage: 100 }] }],
+        });
+      }
+      if (args[1] === 'versions') {
+        return JSON.stringify({
+          id,
+          annotations: {
+            'workers/tag': published ? incomingSha : activeSha,
+            'workers/message': published,
+          },
+        });
+      }
+      assert.equal(args[0], 'deploy');
+      assert.equal(args[args.indexOf('--message') + 1], liveMessage);
+      assert.equal(
+        await readFile(join(options.cwd, '.cloudflare', 'output', 'v1', workerModule), 'utf8'),
+        'export default {};'
+      );
+      published = liveMessage;
+      return '';
+    }
+    assert.equal(options.env.CLOUDFLARE_API_TOKEN, undefined);
+    if (executable === 'unzip') {
+      assert.equal(options.env.GH_TOKEN, undefined);
+      return command(executable, args, options);
+    }
+    assert.equal(executable, 'gh');
+    const responses = {
+      'repos/alexhawdon/spelling-flashcards': repository,
+      'actions/runs/1872': workflow,
+      'actions/runs/1872/artifacts': [{ artifacts: [site] }],
+      'pulls/11': pull,
+      [`git/commits/${incomingSha}`]: { parents: [pr.base, pr.head] },
+    };
+    const endpoint = args[3].replace('repos/alexhawdon/spelling-flashcards/', '');
+    if (endpoint === 'actions/artifacts/23/zip') return bytes;
+    return JSON.stringify(responses[endpoint]);
+  }
+
+  await assert.rejects(publish('rehearsal', output, env, { command: run }), /artifact ID/);
+  await assert.rejects(checkedRehearsal('24', 'rehearsal', env, run), /artifact and digest/);
+  workflow.conclusion = 'failure';
+  await assert.rejects(checkedRehearsal('23', 'rehearsal', env, run), /artifact and digest/);
+  workflow.conclusion = 'success';
+  site.name = `worker-rehearsal-${incomingSha}-1`;
+  await assert.rejects(
+    checkedRehearsal('23', 'rehearsal', env, run),
+    /Expected one build artifact/
+  );
+  site.name = `worker-rehearsal-${incomingSha}-2`;
+
+  const checked = await checkedRehearsal('23', 'rehearsal', env, run);
+  const staged = join(source, 'stage');
+  bytes = await readFile(changedZip);
+  await assert.rejects(checked.stage(staged), /does not match the checked digest/);
+  bytes = archive;
+  await checked.stage(staged);
+  assert.equal(
+    await readFile(join(staged, '.cloudflare', 'output', 'v1', workerModule), 'utf8'),
+    'export default {};'
+  );
+  assert.equal(await checked.current(), true);
+  const dependencies = {
+    command: run,
+    async request() {
+      checkpoints++;
+      return new Response(null, { status: 204, headers: { 'X-Practice-Checkpoint': 'saved' } });
+    },
+  };
+  assert.equal(await publish('rehearsal', '23', env, dependencies), incomingVersionId);
+  assert.equal(await publish('rehearsal', '23', env, dependencies), incomingVersionId);
+  assert.equal(checkpoints, 1);
+  pull = { ...pr, state: 'closed' };
+  assert.equal(await checked.current(), false);
 });
 
 test('a paused bootstrap at the same Git SHA still requires a checkpoint and live deployment', async (t) => {

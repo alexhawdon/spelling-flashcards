@@ -104,15 +104,10 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ needs.resolve.outputs.run-id }}
           path: ${{ runner.temp }}/preview-site/.cloudflare/output/v1
-      - name: Recheck the open PR and its checked revision
-        id: current
-        run: node .github/scripts/preview.mjs verify "$PR_NUMBER" "$REVISION" "$CI_RUN_ID" "$CI_RUN_ATTEMPT" "$ARTIFACT_ID"
-        env:
-          GH_TOKEN: ${{ github.token }}
       - name: Publish checked build to the PR preview
         id: publish
-        if: steps.current.outputs.publish == 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           ACCESS_ISSUER: ${{ vars.CLOUDFLARE_ACCESS_ISSUER }}
@@ -235,14 +230,9 @@ jobs:
         with:
           node-version-file: .tool-versions
       - run: npm ci --ignore-scripts
-      - name: Verify the PR is closed
-        id: current
+      - name: Delete only the named Preview and its deployments
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node .github/scripts/preview.mjs closed "$PR_NUMBER"
-      - name: Delete only the named Preview and its deployments
-        if: steps.current.outputs.closed == 'true'
-        env:
           CF_SEND_TELEMETRY: 'false'
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

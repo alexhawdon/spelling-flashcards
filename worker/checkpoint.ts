@@ -1,5 +1,7 @@
 import { hasServiceAccess } from './access.ts';
 import { gitSha, objectIdPattern, versionIdPattern } from './checkpoint-contract.ts';
+import { bookmarkRetentionSeconds, type PracticeBookmark } from './practice-bookmark.ts';
+import { isPracticeSchemaVersion, practiceSchema } from './practice-schema.ts';
 
 export interface CheckpointBindings {
   ACCESS_ISSUER: string;
@@ -9,13 +11,6 @@ export interface CheckpointBindings {
   CHECKPOINT_PHASE?: 'bootstrap' | 'live';
   CHECKPOINT_KV?: KVNamespace;
   WORKER_VERSION?: WorkerVersionMetadata;
-}
-
-interface CheckpointSnapshot {
-  bookmark: string;
-  objectId: string;
-  schemaVersion: number;
-  capturedAt: string;
 }
 
 interface CheckpointRequest {
@@ -33,7 +28,6 @@ type ReleaseRequest = CheckpointRequest & {
   runAttempt: string;
 };
 
-const retention = 2_592_000;
 const runNumber = /^[1-9][0-9]{0,19}$/;
 
 function parseRequest(input: unknown): BaselineRequest | ReleaseRequest | undefined {
@@ -75,7 +69,10 @@ function response(status: number, headers?: HeadersInit) {
 export async function handleCheckpoint(
   request: Request,
   env: CheckpointBindings,
-  capture: (objectId: string, requireEmpty: boolean) => Promise<CheckpointSnapshot | undefined>
+  capture: (
+    objectId: string,
+    requireEmpty: boolean
+  ) => Promise<PracticeBookmark<number> | undefined>
 ) {
   const {
     CHECKPOINT_AUDIENCE: audience,
@@ -106,15 +103,17 @@ export async function handleCheckpoint(
   try {
     if (target.operation === 'bootstrap-empty' && !paused) return response(409);
     if (target.operation === 'release' && paused) {
-      const baseline = await kv.get<BaselineRequest & CheckpointSnapshot>(baselineKey, 'json');
+      const baseline = await kv.get<BaselineRequest & PracticeBookmark<number>>(
+        baselineKey,
+        'json'
+      );
       if (
         baseline?.operation !== 'bootstrap-empty' ||
         baseline.activeVersion !== target.activeVersion ||
         baseline.activeSha !== target.activeSha ||
         baseline.objectId !== target.objectId ||
         !baseline.bookmark ||
-        !Number.isInteger(baseline.schemaVersion) ||
-        baseline.schemaVersion < 1
+        !isPracticeSchemaVersion(baseline.schemaVersion)
       ) {
         return response(409);
       }
@@ -126,7 +125,9 @@ export async function handleCheckpoint(
       target.operation === 'bootstrap-empty'
         ? baselineKey
         : `checkpoint:release:${target.runId}:${target.runAttempt}:${target.incomingSha}:${crypto.randomUUID()}`;
-    await kv.put(key, JSON.stringify({ ...target, ...snapshot }), { expirationTtl: retention });
+    await kv.put(key, JSON.stringify({ ...target, ...snapshot }), {
+      expirationTtl: bookmarkRetentionSeconds,
+    });
     return response(204, { 'X-Practice-Checkpoint': 'saved' });
   } catch {
     return response(503);
@@ -136,11 +137,11 @@ export async function handleCheckpoint(
 export async function capturePracticeCheckpoint(
   ctx: DurableObjectState,
   expectedObjectId: string
-): Promise<CheckpointSnapshot | undefined> {
+): Promise<PracticeBookmark<number> | undefined> {
   const objectId = ctx.id.toString();
   if (objectId !== expectedObjectId) return;
-  const schemaVersion = ctx.storage.kv.get<number>('schemaVersion');
-  if (schemaVersion === undefined || !Number.isInteger(schemaVersion) || schemaVersion < 1) {
+  const schemaVersion = practiceSchema(ctx.storage);
+  if (schemaVersion === null) {
     throw new Error('Shared practice schema metadata is unavailable.');
   }
   const bookmark = await ctx.storage.getCurrentBookmark();
