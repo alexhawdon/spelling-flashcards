@@ -54,6 +54,18 @@ export interface AddWordAction extends Action {
   promptSentence: string;
 }
 
+export interface EditWordAction extends Action {
+  kind: 'edit word';
+  originalSpelling: string;
+  spelling: string;
+  promptSentence: string;
+}
+
+export interface RemoveWordAction extends Action {
+  kind: 'remove word';
+  spelling: string;
+}
+
 export interface OpenSessionAction extends Action {
   kind: 'open session';
   sessionId: string | null;
@@ -78,7 +90,8 @@ export interface FinishAction extends Action {
 }
 
 export type SharedSessionAction = MarkAction | UndoAction | FinishAction;
-export type SharedAction = AddWordAction | OpenSessionAction | SharedSessionAction;
+export type WordAction = AddWordAction | EditWordAction | RemoveWordAction;
+export type SharedAction = WordAction | OpenSessionAction | SharedSessionAction;
 
 export type SharedActionResult =
   | { status: 'saved' | 'conflict'; view: SharedPracticeView }

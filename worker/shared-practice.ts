@@ -3,18 +3,19 @@ import type { Card } from 'ts-fsrs';
 import {
   activeWords,
   addWord,
+  editWord,
   findWord,
   finishSession,
   markAttempt,
   nextScheduledReview,
   type Practice,
+  removeWord,
   resumeSession,
   SpellingValidationError,
   startSession,
   undoAttempt,
 } from '../src/practice';
 import type {
-  AddWordAction,
   MarkAction,
   SharedAction,
   SharedActionResult,
@@ -22,7 +23,9 @@ import type {
   SharedPracticeView,
   SharedSessionSummary,
   UndoAction,
+  WordAction,
 } from '../src/shared-practice-contract';
+import { capturePracticeCheckpoint } from './checkpoint';
 import { sessionHistoryPage, type SessionHistoryCursor, weeklyReviewPage } from './progress';
 
 export interface SharedPracticeBindings {
@@ -57,27 +60,27 @@ export class SharedPractice extends DurableObject<SharedPracticeBindings> {
       const version = kv.get<number>('schemaVersion') ?? 0;
       if (version < 2) {
         sql.exec(`
-        CREATE TABLE IF NOT EXISTS words (
-          spelling TEXT PRIMARY KEY,
-          promptSentence TEXT NOT NULL,
-          addedAt TEXT NOT NULL
-        ) STRICT;
-        CREATE TABLE IF NOT EXISTS accepted_actions (
-          id TEXT PRIMARY KEY,
-          request TEXT NOT NULL
-        ) STRICT;
-        ALTER TABLE words ADD COLUMN card TEXT;
-        ALTER TABLE words ADD COLUMN removed INTEGER NOT NULL DEFAULT 0;
-        CREATE TABLE attempts (
-          id TEXT PRIMARY KEY,
-          sessionId TEXT NOT NULL,
-          spelling TEXT NOT NULL,
-          correct INTEGER NOT NULL,
-          markedAt TEXT NOT NULL,
-          review INTEGER NOT NULL
-        ) STRICT;
-        CREATE INDEX attempts_session ON attempts (sessionId);
-      `);
+          CREATE TABLE IF NOT EXISTS words (
+            spelling TEXT PRIMARY KEY,
+            promptSentence TEXT NOT NULL,
+            addedAt TEXT NOT NULL
+          ) STRICT;
+          CREATE TABLE IF NOT EXISTS accepted_actions (
+            id TEXT PRIMARY KEY,
+            request TEXT NOT NULL
+          ) STRICT;
+          ALTER TABLE words ADD COLUMN card TEXT;
+          ALTER TABLE words ADD COLUMN removed INTEGER NOT NULL DEFAULT 0;
+          CREATE TABLE attempts (
+            id TEXT PRIMARY KEY,
+            sessionId TEXT NOT NULL,
+            spelling TEXT NOT NULL,
+            correct INTEGER NOT NULL,
+            markedAt TEXT NOT NULL,
+            review INTEGER NOT NULL
+          ) STRICT;
+          CREATE INDEX attempts_session ON attempts (sessionId);
+        `);
       }
       if (version < 3) {
         sql.exec(`
@@ -94,6 +97,27 @@ export class SharedPractice extends DurableObject<SharedPracticeBindings> {
         kv.put('schemaVersion', 3);
       }
     });
+  }
+
+  async checkpoint(expectedObjectId: string, requireEmpty: boolean) {
+    const { kv, sql } = this.ctx.storage;
+    if (
+      requireEmpty &&
+      (this.env.CHECKPOINT_PHASE !== 'bootstrap' ||
+        kv.get('revision') !== undefined ||
+        kv.get('session') !== undefined ||
+        sql
+          .exec<{ present: number }>(`
+          SELECT EXISTS(SELECT 1 FROM words)
+            OR EXISTS(SELECT 1 FROM attempts)
+            OR EXISTS(SELECT 1 FROM completed_sessions)
+            OR EXISTS(SELECT 1 FROM accepted_actions) AS present
+        `)
+          .one().present !== 0)
+    ) {
+      return;
+    }
+    return capturePracticeCheckpoint(this.ctx, expectedObjectId);
   }
 
   private readCurrent(): CurrentPractice {
@@ -193,15 +217,50 @@ export class SharedPractice extends DurableObject<SharedPracticeBindings> {
     this.ctx.storage.kv.put<StoredSession>('session', { id, startedAt, step, undo });
   }
 
-  private saveWord(practice: Practice, action: AddWordAction, now: Date) {
-    const next = addWord(practice, action.spelling, action.promptSentence, now);
-    const word = next.words[next.words.length - 1];
+  private activateWord(word: Practice['words'][number], now: Date) {
     this.ctx.storage.sql.exec(
-      'INSERT INTO words (spelling, promptSentence, addedAt) VALUES (?, ?, ?)',
+      `INSERT INTO words (spelling, promptSentence, addedAt) VALUES (?, ?, ?)
+       ON CONFLICT(spelling) DO UPDATE SET promptSentence = excluded.promptSentence,
+         addedAt = excluded.addedAt, removed = 0, rowid = excluded.rowid`,
       word.spelling,
       word.promptSentence,
       now.toISOString()
     );
+  }
+
+  private removeWordRow(spelling: string) {
+    this.ctx.storage.sql.exec('UPDATE words SET removed = 1 WHERE spelling = ?', spelling);
+  }
+
+  private saveWord(practice: Practice, action: WordAction, now: Date): Practice {
+    if (action.kind === 'add word') {
+      const next = addWord(practice, action.spelling, action.promptSentence, now);
+      this.activateWord(next.words[next.words.length - 1], now);
+      return next;
+    }
+    if (action.kind === 'remove word') {
+      const word = findWord(practice, action.spelling);
+      if (!word || word.removed) return practice;
+      this.removeWordRow(word.spelling);
+      return removeWord(practice, word.spelling);
+    }
+
+    const { originalSpelling, spelling, promptSentence } = action;
+    const next = editWord(practice, originalSpelling, spelling, promptSentence, now);
+    if (next === practice) return practice;
+    const word = findWord(next, spelling.trim())!;
+    if (findWord(next, originalSpelling)?.removed) {
+      this.removeWordRow(originalSpelling);
+      this.activateWord(word, now);
+    } else {
+      this.ctx.storage.sql.exec(
+        'UPDATE words SET spelling = ?, promptSentence = ? WHERE spelling = ?',
+        word.spelling,
+        word.promptSentence,
+        originalSpelling
+      );
+    }
+    return next;
   }
 
   private saveWordCard(spelling: string, card: Card | null) {
@@ -288,8 +347,21 @@ export class SharedPractice extends DurableObject<SharedPracticeBindings> {
       if (action.revision !== revision) return conflict();
 
       try {
-        if (action.kind === 'add word') {
-          this.saveWord(practice, action, now);
+        if (
+          action.kind === 'add word' ||
+          action.kind === 'edit word' ||
+          action.kind === 'remove word'
+        ) {
+          const next = this.saveWord(practice, action, now);
+          if (next === practice) return conflict();
+          const step = next.session?.step;
+          const updated =
+            step?.name === 'prompt' && findWord(next, step.spelling)?.removed
+              ? resumeSession(next, now)
+              : next;
+          if (sessionId && updated.session && updated.session !== practice.session) {
+            this.writeSession(sessionId, updated.session);
+          }
         } else if (action.kind === 'mark') {
           if (!this.saveMark(current, action, now)) return conflict();
         } else if (action.kind === 'undo') {

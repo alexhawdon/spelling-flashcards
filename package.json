@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit && cf workers types --mode shared-preview && tsc -p tsconfig.worker.json",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm run build",
     "test": "playwright test",
-    "test:hosting": "node --test .github/scripts/preview.test.mjs",
+    "test:hosting": "node --test .github/scripts/*.test.mjs",
     "build:shared-preview": "CLOUDFLARE_PREVIEW_BUILD=true cf build --mode shared-preview",
     "test:shared": "playwright test --config=playwright.shared.config.ts",
     "dev:shared": "npm run build:shared-preview && node bin/dev-shared.ts"

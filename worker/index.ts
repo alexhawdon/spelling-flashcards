@@ -6,14 +6,11 @@ import {
   weeklyReviewsPath,
 } from '../src/shared-practice-contract';
 import { hasAccess } from './access';
+import { handleCheckpoint, type CheckpointBindings } from './checkpoint';
+import { checkpointPath } from './checkpoint-contract';
 import type { SharedPractice } from './shared-practice';
 
 export { SharedPractice } from './shared-practice';
-
-interface Bindings {
-  ACCESS_ISSUER: string;
-  ACCESS_AUDIENCE: string;
-}
 
 function json(data: unknown, status = 200, headers?: HeadersInit) {
   const response = Response.json(data, { status, headers });
@@ -43,12 +40,32 @@ function isTimeZone(value: string | null): value is string {
 async function parseAction(request: Request): Promise<SharedAction | undefined> {
   const value = await request.json().catch(() => undefined);
   if (!value || typeof value !== 'object') return;
-  const { kind, id, revision, spelling, promptSentence, sessionId, outcome, attemptId } =
-    value as Record<string, unknown>;
+  const {
+    kind,
+    id,
+    revision,
+    spelling,
+    promptSentence,
+    originalSpelling,
+    sessionId,
+    outcome,
+    attemptId,
+  } = value as Record<string, unknown>;
   if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id) || typeof revision !== 'string')
     return;
   if (kind === 'add word' && typeof spelling === 'string' && typeof promptSentence === 'string') {
     return { kind, id, revision, spelling, promptSentence };
+  }
+  if (
+    kind === 'edit word' &&
+    typeof originalSpelling === 'string' &&
+    typeof spelling === 'string' &&
+    typeof promptSentence === 'string'
+  ) {
+    return { kind, id, revision, originalSpelling, spelling, promptSentence };
+  }
+  if (kind === 'remove word' && typeof spelling === 'string') {
+    return { kind, id, revision, spelling };
   }
   if (kind === 'open session' && (typeof sessionId === 'string' || sessionId === null)) {
     return { kind, id, revision, sessionId };
@@ -68,8 +85,16 @@ async function parseAction(request: Request): Promise<SharedAction | undefined> 
 }
 
 export default {
-  async fetch(request: Request, env: Bindings, ctx: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, env: CheckpointBindings, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    // Generated types include the legacy assets-only modes alongside this module.
+    const namespace = ctx.exports
+      .SharedPractice as unknown as DurableObjectNamespace<SharedPractice>;
+    if (url.pathname === checkpointPath) {
+      return handleCheckpoint(request, env, (id, requireEmpty) =>
+        namespace.getByName('practice').checkpoint(id, requireEmpty)
+      );
+    }
     if (!(await hasAccess(request, env.ACCESS_ISSUER, env.ACCESS_AUDIENCE))) {
       return json({ message: 'Sign in to view shared practice.' }, 401);
     }
@@ -87,9 +112,6 @@ export default {
       return json({ message: 'Save shared practice from this site.' }, 403);
     }
 
-    // Generated types include the legacy assets-only modes alongside this module.
-    const namespace = ctx.exports
-      .SharedPractice as unknown as DurableObjectNamespace<SharedPractice>;
     const practice = namespace.getByName('practice');
     if (url.pathname === sessionHistoryPath) {
       const before = url.searchParams.get('before');
