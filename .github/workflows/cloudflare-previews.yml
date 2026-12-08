@@ -85,13 +85,12 @@ jobs:
           artifact-ids: ${{ needs.resolve.outputs.artifact-id }}
           github-token: ${{ github.token }}
           run-id: ${{ github.event.workflow_run.id }}
-          path: ${{ runner.temp }}/preview-site
-      - name: Check the artifact contains static files
-        run: |
-          site="$RUNNER_TEMP/preview-site"
-          unexpected=$(find "$site" ! -type f ! -type d -print -quit)
-          test -z "$unexpected"
-          test -f "$site/index.html"
+          path: ${{ runner.temp }}/preview-site/.cloudflare/output/v1
+      - name: Validate checked Preview Build Output
+        run: node .github/scripts/validate-build.mjs "$RUNNER_TEMP/preview-site" preview
+        env:
+          ACCESS_ISSUER: ${{ vars.CLOUDFLARE_ACCESS_ISSUER }}
+          ACCESS_AUDIENCE: ${{ vars.CLOUDFLARE_PREVIEW_ACCESS_AUDIENCE }}
       - name: Recheck the open PR and its checked revision
         id: current
         run: node .github/scripts/preview.mjs verify "$PR_NUMBER" "$REVISION"
@@ -110,7 +109,12 @@ jobs:
           worker=$(node --input-type=module -e 'import { previewWorkerName } from "./cloudflare.config.ts"; console.log(previewWorkerName)')
           name="pr-$PR_NUMBER"
           deployment_records_file=$(mktemp)
-          WRANGLER_OUTPUT_FILE_PATH="$deployment_records_file" npm exec --no -- cf previews deploy "$RUNNER_TEMP/preview-site" --preview-name "$name" --quiet
+          (
+            cd "$RUNNER_TEMP/preview-site"
+            GITHUB_SHA="$REVISION" WRANGLER_OUTPUT_FILE_PATH="$deployment_records_file" \
+              "$GITHUB_WORKSPACE/node_modules/.bin/cf" previews deploy --prebuilt \
+              --mode shared-preview --worker "$worker" --preview-name "$name" --quiet
+          )
           preview_record=$(jq -sec --arg worker "$worker" --arg name "$name" '
             map(select(.type == "preview" and .worker_name == $worker and .preview_name == $name)) | last // empty
           ' "$deployment_records_file")

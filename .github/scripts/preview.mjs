@@ -8,7 +8,7 @@ const { repository, workflow_run: eventRun } = JSON.parse(
 const endpoint = `repos/${process.env.GITHUB_REPOSITORY}`;
 const [command, number, revision] = process.argv.slice(2);
 const shaPattern = /^[0-9a-f]{40}$/;
-const artifactPattern = /^vite-dist-([0-9a-f]{40})$/;
+const artifactPattern = /^worker-preview-([0-9a-f]{40})$/;
 
 const execute = promisify(execFile);
 
