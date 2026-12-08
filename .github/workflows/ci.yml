@@ -51,13 +51,16 @@ jobs:
         env:
           CF_SEND_TELEMETRY: 'false'
           ACCESS_ISSUER: ${{ vars.CLOUDFLARE_ACCESS_ISSUER }}
-          ACCESS_AUDIENCE: ${{ github.event_name == 'pull_request' && vars.CLOUDFLARE_PREVIEW_ACCESS_AUDIENCE || vars.CLOUDFLARE_PRODUCTION_ACCESS_AUDIENCE }}
+          PREVIEW_AUDIENCE: ${{ vars.CLOUDFLARE_PREVIEW_ACCESS_AUDIENCE }}
+          PRODUCTION_AUDIENCE: ${{ vars.CLOUDFLARE_PRODUCTION_ACCESS_AUDIENCE }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            export ACCESS_AUDIENCE="$PREVIEW_AUDIENCE"
             CLOUDFLARE_PREVIEW_BUILD=true npm exec --no -- cf build --mode shared-preview
             node .github/scripts/validate-build.mjs . preview workspace
             npm exec --no -- cf previews deploy --prebuilt --mode shared-preview --preview-name "pr-${{ github.event.pull_request.number }}" --dry-run
           else
+            export ACCESS_AUDIENCE="$PRODUCTION_AUDIENCE"
             npm exec --no -- cf build --mode shared-production
             node .github/scripts/validate-build.mjs . production workspace
             npm exec --no -- cf deploy --prebuilt --mode shared-production --dry-run
