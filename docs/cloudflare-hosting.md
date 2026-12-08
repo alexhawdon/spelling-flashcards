@@ -151,3 +151,104 @@ Use a disposable Worker named `spelling-flashcards-rehearsal`, with independentl
    ```sh
    node .github/scripts/production.mjs baseline rehearsal
    ```
+
+## Recover shared production practice
+
+Keep a reviewed schema-neutral recovery artifact available before accepting shared practice. Prepare the compatible read and live artifacts for the selected checkpoint when you plan the restore. The recovery and verification builds export the existing SQLite `SharedPractice` class and use the same `practice` object as a regular release. The recovery build bypasses application schema initialization. The verification build skips migrations and reads only a supported schema. The running object itself refuses saves in both builds, including requests from an older API instance.
+
+### Set up maintainer access and checked artifacts
+
+1. As account owner, add a self-hosted Access application for the exact stable hostname and path `/api/maintenance/recovery`. Apply a Service Auth policy that includes only a new maintainer-held recovery token. Give it a separate audience and service token from the parent, preview, and checkpoint applications. Keep the recovery secret in the maintainer's private credential store. The existing private checkpoint KV namespace holds recovery records as well. [Access path matching](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/)
+2. Use the checkpoint build settings above and supply `RECOVERY_AUDIENCE` and `RECOVERY_CLIENT_ID`. For the disposable rehearsal, set `environment=rehearsal`, use the independently scoped rehearsal applications and credentials, and apply the checkpoint isolation settings from [the checkpoint rehearsal](#rehearse-the-checkpoint-gate). If production recovery is already provisioned, include `PRODUCTION_RECOVERY_AUDIENCE` and `PRODUCTION_RECOVERY_CLIENT_ID` so the rehearsal rejects reuse. If it is unprovisioned, set `PRODUCTION_RECOVERY_UNPROVISIONED=true`.
+3. From the reviewed recovery checkout, run project, hosting, and browser checks, then build, validate, stage, and dry-run the recovery artifact. Save the isolated artifact with its full Git SHA and check results in the maintainer's private release storage. Use `flavor=recovery-verify` and a checkout of the reviewed compatible code to prepare the verification artifact. Use the same compatible code with `flavor=live` to prepare the artifact that reopens practice. The compatible read and live code must support the checkpoint's schema and this runbook's write generation. If necessary, review a compatible build with the recovery support applied to the older code. The current reader supports schema version 3. An original or return record captured from an unhealthy store can report a null schema version. For that data, use the schema-neutral build through finalization and keep writes paused until a reviewed build can read or repair the snapshot.
+
+   ```sh
+   environment=production
+   flavor=recovery
+   target="$environment-$flavor"
+   if [ "$flavor" = live ]; then target="$environment"; fi
+   checkout=$PWD
+   revision=$(git rev-parse HEAD)
+   export CF_SEND_TELEMETRY=false
+   npm exec --no -- cf build --mode "shared-$target"
+   node .github/scripts/validate-build.mjs . "$target" workspace
+   stage=$(mktemp -d)
+   mkdir -p "$stage/.cloudflare/output"
+   cp -R .cloudflare/output/v1 "$stage/.cloudflare/output/"
+   node .github/scripts/validate-build.mjs "$stage" "$target"
+   (
+     cd "$stage"
+     "$checkout/node_modules/.bin/cf" deploy --prebuilt --mode "shared-$target" \
+       --no-provision --tag "$revision" --dry-run
+   )
+   ```
+
+### Freeze publication and select the recovery point
+
+1. Set `SHARED_PRACTICE_RELEASES_ENABLED` to `false` before a production recovery. Inspect the **Publish production** jobs in queued and running main-branch CI runs. Wait for or cancel them and confirm they have stopped before deploying maintenance. Coordinate any other manual publishers and reserve the Worker for this recovery until verification and reopening are complete. For rehearsal, reserve the disposable Worker and hold its manual publisher. The automatic publisher serializes its jobs in `cloudflare-production`. Disabling its gate and draining existing jobs gives maintenance an exclusive deployment window.
+
+   ```sh
+   gh variable set SHARED_PRACTICE_RELEASES_ENABLED --repo alexhawdon/spelling-flashcards --body false
+   gh run list --workflow ci.yml --branch main --repo alexhawdon/spelling-flashcards \
+     --json status,databaseId,headSha,url
+   ```
+
+2. Record the active Worker version and Git SHA and confirm the pinned SQLite namespace and object ID. Use the same Worker name and a scoped Editor token to publish the checked `shared-$environment-recovery` artifact using the staging command above with `--dry-run` omitted. Verify one version at 100% with the expected SHA tag. Accelerate Durable Object code replacement only with the reviewed maintenance version and a deployment of that version at 100%.
+
+   ```sh
+   worker=spelling-flashcards
+   if [ "$environment" = rehearsal ]; then worker=spelling-flashcards-rehearsal; fi
+   npm exec --no -- cf workers deployments list --worker "$worker"
+   npm exec --no -- cf workers versions get "$version" --worker "$worker"
+   npm exec --no -- cf durable-objects namespaces list
+   npm exec --no -- cf durable-objects namespaces objects list --namespace-id "$namespace_id"
+
+   versions_json=$(jq -cn --arg id "$version" '[{version_id: $id, percentage: 100}]')
+   npm exec --no -- cf workers deployments create --worker "$worker" --strategy percentage \
+     --versions "$versions_json" --durable-objects-code-update-mode immediate
+   ```
+
+   An active Durable Object can continue serving its earlier code for up to five minutes with the default update strategy. Set `RECOVERY_SHA` to the maintenance artifact SHA and supply the scoped Editor token and account ID, `WORKER_ORIGIN`, `PRACTICE_OBJECT_ID`, `RECOVERY_CLIENT_ID`, and `RECOVERY_CLIENT_SECRET` in your private shell. The CLI requires that SHA on one active version at 100%. Run the status command until it confirms `phase: restore`, the expected version and object ID, `writesPaused: true`, and `canSchedule: true`. Record its `instanceId`. Confirm that a normal signed-in save returns HTTP 503. Confirm that checkpoint, preview, and ordinary parent credentials cannot invoke recovery. [Durable Object code updates](https://developers.cloudflare.com/durable-objects/deployments/durable-objects-code-updates/)
+
+   ```sh
+   node .github/scripts/recovery.mjs "$environment" status
+   ```
+
+3. Read the chosen record with [independent private KV access](#inspect-a-checkpoint-independently). Confirm its object ID, UTC capture time, schema, and reviewed compatible Worker version and SHA. Identify the later Words, review changes, Attempts, and Sessions that the rewind will replace using release and incident records or a compatible paused read build if the current schema supports it. Save the assessment in the private incident record. If current data cannot be read, use the capture time to bound the affected period and record what you could establish. Select a recovery point within the supported 30-day window. Keep bookmark values in private KV or private files outside the checkout.
+
+### Restore, restart, and verify while paused
+
+1. Create a new recovery run ID and copy `instanceId` from the confirmed status into `initial_instance`. Set `source_key` to the selected checkpoint's private KV key. Schedule the restore once from the existing maintenance checkout.
+
+   ```sh
+   run_id=$(node -p 'crypto.randomUUID()')
+   node .github/scripts/recovery.mjs "$environment" schedule "$run_id" "$initial_instance" "$source_key"
+   ```
+
+   Before scheduling, the same object captures its exact current bookmark and awaits the private KV write to `recovery:<run-id>:original`. It saves the bookmark returned by Cloudflare to `recovery:<run-id>:return` before confirming `scheduled`. Both records identify the source key, object, pause instance, schema, active maintenance version and Git SHA, and UTC time. Inspect both records privately before requesting a deliberate restart. Allow for KV propagation. [SQLite point-in-time restore](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#pitr-point-in-time-recovery-api)
+2. Check status again after inspecting the records. If it still shows the initial instance, request restart using that ID. An HTTP 503 can result from the object aborting its RPC. A fresh status request must show the same object and active maintenance version, another `instanceId`, and the selected schema metadata. If Cloudflare already restarted the object after scheduling, use that fresh instance. If status still shows the initial instance and both records exist, check the scheduled run before retrying restart. Copy the fresh instance ID into `restarted_instance` and finalize. Wait and retry **finalize** with the current instance if the acknowledged return record has yet to propagate. Finalization checks the return record and restored schema, then atomically rotates the write generation. Confirm that status shows `finalizedRunId` equal to this run ID.
+
+   ```sh
+   node .github/scripts/recovery.mjs "$environment" restart "$run_id" "$initial_instance"
+   node .github/scripts/recovery.mjs "$environment" status
+   node .github/scripts/recovery.mjs "$environment" finalize "$run_id" "$restarted_instance"
+   node .github/scripts/recovery.mjs "$environment" status
+   ```
+
+   Cloudflare can apply the scheduled restore on any object restart. If scheduling was interrupted or its result is ambiguous, keep the maintenance deployment active and inspect both private records and object status before issuing further commands. If the return bookmark could not be saved, the independently recorded original is the fallback. Keep the pause, account for a possible rewind, confirm a fresh paused recovery instance, and use a new run ID with the original record as the source if you need to recover the pre-rewind state. Keep practice paused until the outcome is verified. [Durable Object abort](https://developers.cloudflare.com/durable-objects/api/state/#abort)
+3. Deploy the checked `shared-$environment-recovery-verify` artifact at 100% using the same Worker and namespace. Set `RECOVERY_SHA` to that artifact's SHA and wait for status from the object showing `phase: verify`, the expected schema, object ID, and finalized run ID. Confirm a signed-in save returns HTTP 503. Sign in as a parent and inspect the Word list, next review schedule, recent and older Attempts, and the unfinished Session, including its current prompt. Check these against the selected recovery point and record the results. You can inspect the signed-in `GET /api/practice` response for `words`, `nextReviewAt`, the current Session and its Attempts, and the latest completed Session. Use **Progress** to check older completed Sessions and Weekly Reviews.
+4. After those checks, deploy the corresponding checked live artifact at 100%. Confirm the same practice state and test that a pre-restore pending action returns conflict and a fresh save succeeds. Confirm that the restore endpoint is unavailable in the live build. Re-enable the normal publisher when practice is open and verified. For production, set `SHARED_PRACTICE_RELEASES_ENABLED` back to `true` when automatic publishing should resume. Keep the recovery keys and version IDs in the private incident record.
+
+To reverse a restore, pause again and repeat the procedure with a new run ID and `source_key="recovery:$previous_run_id:return"`. Select code compatible with the data that existed before the first rewind. This replaces any practice added after the first restore. Verify the same categories of data and rotate the generation again before reopening.
+
+### Roll back shared code only
+
+Use a reviewed, generation-aware version compatible with the current practice schema when the incident affects code alone. Freeze normal publishing and verify the current schema and namespace. Use the dashboard rollback or deploy the checked compatible artifact to the same Worker and class. A class lifecycle change can prevent Cloudflare from rolling directly back to an earlier Worker version. In that case, publish a reviewed compatible build retaining the current exports and storage. Confirm a single intended version at 100%, the same practice state and object identity, and successful Access and save checks before letting normal publishing resume. The [legacy rollback](#roll-back-a-legacy-release) procedure applies to the legacy assets-only period. [Cloudflare Worker rollback limits](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/#bindings)
+
+The live namespace and private recovery records use Cloudflare's 30-day window. Require a separately stored export and verify it can reconstitute the practice before replacing or deleting the namespace, or to retain a recovery point longer than 30 days.
+
+### Record the disposable rehearsal
+
+Use the disposable Worker and synthetic data. Start a Session, mark an Attempt so that a review is scheduled, and leave the Session unfinished. Record the Word list, review, Attempt, and prompt. Capture a checkpoint through the checked publish gate, then add synthetic practice and record the changed state. Run the recovery above and confirm all four parts of the practice match the checkpoint and incompatible credentials cannot schedule a restore. Include a pre-rewind accepted action whose original request survives in the restored database. Confirm its Retry conflicts after reopening. Reverse using the return bookmark to recover the later synthetic state and verify another generation was applied.
+
+Record rehearsal dates, version IDs and SHAs, namespace and object identities, private checkpoint and run IDs, authentication and pause checks, reconstructed data, stale and fresh save outcomes, and the reversed state. Keep synthetic practice details and bookmarks out of public job logs. Local checks cover Access claim gates, the recovery protocol with simulated storage, and invalidating retries against SQLite. Real bookmark restore, return-bookmark reversal, Access path precedence, and Cloudflare version and object replacement require the hosted rehearsal before shared launch.

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
+import { checkpointTarget } from '../../hosting-targets.ts';
+import { PracticeRecovery } from '../../worker/practice-recovery.ts';
 import { handleRecovery } from '../../worker/recovery.ts';
+import { recoverPractice } from './recovery.mjs';
 
 const activeVersion = '12345678-abcd-4321-abcd-123456789abc';
 const activeSha = 'a'.repeat(40);
@@ -77,6 +80,14 @@ test('recovery requires the maintenance deployment and the designated restore cr
       .status,
     400
   );
+  const restart = await request({
+    body: { operation: 'restart', runId: activeVersion, instanceId: activeVersion },
+  });
+  assert.equal(
+    (await handleRecovery(restart, { ...env, RECOVERY_PHASE: 'verify' }, denied)).status,
+    409
+  );
+
   const response = await handleRecovery(await request(), env, async (command) => {
     assert.deepEqual(command, { ...target, operation: 'status' });
     return {
@@ -97,7 +108,6 @@ test('recovery requires the maintenance deployment and the designated restore cr
 });
 
 test('recovery preserves both bookmarks before aborting and requires a different instance to finalize', async () => {
-  const { PracticeRecovery } = await import('../../worker/practice-recovery.ts');
   const runId = '87654321-bcda-4321-bcda-123456789abc';
   const sourceKey = `checkpoint:baseline:${activeVersion}`;
   const recordPrefix = `recovery:${runId}`;
@@ -140,7 +150,8 @@ test('recovery preserves both bookmarks before aborting and requires a different
       getCurrentBookmark: async () => 'original-bookmark',
       async onNextSessionRestoreBookmark(bookmark) {
         assert.equal(bookmark, 'selected-bookmark');
-        assert.equal(records.get(`${recordPrefix}:original`).bookmark, 'original-bookmark');
+        const originals = [...records.entries()].filter(([key]) => key.endsWith(':original'));
+        assert.equal(originals.at(-1)[1].bookmark, 'original-bookmark');
         scheduled = true;
         return 'return-bookmark';
       },
@@ -194,4 +205,120 @@ test('recovery preserves both bookmarks before aborting and requires a different
   state.set('schemaVersion', 3);
   assert.equal((await fresh.run(next)).status, 'finalized');
   assert.equal((await fresh.run({ ...target, operation: 'status' })).finalizedRunId, runId);
+
+  state.delete('schemaVersion');
+  const interruptedRun = { ...run, runId: crypto.randomUUID(), instanceId: restarted.instanceId };
+  failedWrite = ':return';
+  assert.equal(
+    (await fresh.run({ ...interruptedRun, operation: 'schedule', sourceKey })).status,
+    'unavailable'
+  );
+  assert.deepEqual(records.get(`recovery:${interruptedRun.runId}:original`).schemaVersion, null);
+  assert.equal(records.has(`recovery:${interruptedRun.runId}:return`), false);
+  assert.equal((await fresh.run({ ...interruptedRun, operation: 'restart' })).status, 'conflict');
+  assert.equal((await fresh.run({ ...target, operation: 'status' })).canSchedule, false);
+});
+
+test('maintenance builds keep the intended Worker and isolate recovery from the checkpoint gate', () => {
+  const settings = {
+    ACCESS_ISSUER: issuer,
+    ACCESS_AUDIENCE: '1'.repeat(64),
+    PREVIEW_AUDIENCE: '2'.repeat(64),
+    CHECKPOINT_AUDIENCE: '3'.repeat(64),
+    CHECKPOINT_CLIENT_ID: `${'4'.repeat(32)}.access`,
+    CHECKPOINT_KV_ID: '5'.repeat(32),
+    RECOVERY_AUDIENCE: '6'.repeat(64),
+    RECOVERY_CLIENT_ID: `${'7'.repeat(32)}.access`,
+    PRODUCTION_AUDIENCE: '8'.repeat(64),
+    PRODUCTION_CHECKPOINT_UNPROVISIONED: 'true',
+    PRODUCTION_RECOVERY_UNPROVISIONED: 'true',
+  };
+  for (const [environment, worker] of [
+    ['production', 'spelling-flashcards'],
+    ['rehearsal', 'spelling-flashcards-rehearsal'],
+  ]) {
+    const mode = `shared-${environment}`;
+    const live = checkpointTarget(mode, settings);
+    assert.equal(live.env.RECOVERY_PHASE, undefined);
+    for (const [flavor, phase] of [
+      ['recovery', 'restore'],
+      ['recovery-verify', 'verify'],
+    ]) {
+      const target = checkpointTarget(`${mode}-${flavor}`, settings);
+      assert.equal(target.worker, worker);
+      assert.equal(target.preview, false);
+      assert.equal(target.env.RECOVERY_PHASE.value, phase);
+      assert.equal(target.env.CHECKPOINT_PHASE, undefined);
+    }
+  }
+  assert.throws(
+    () =>
+      checkpointTarget('shared-production-recovery', {
+        ...settings,
+        RECOVERY_CLIENT_ID: settings.CHECKPOINT_CLIENT_ID,
+      }),
+    /separate applications/
+  );
+  assert.throws(
+    () =>
+      checkpointTarget('shared-rehearsal-recovery', {
+        ...settings,
+        PRODUCTION_RECOVERY_AUDIENCE: settings.RECOVERY_AUDIENCE,
+        PRODUCTION_RECOVERY_CLIENT_ID: settings.RECOVERY_CLIENT_ID,
+      }),
+    /separate applications/
+  );
+});
+
+test('the operator sends only the restore credential after confirming the scoped active version', async () => {
+  const env = {
+    CLOUDFLARE_ACCOUNT_ID: 'f'.repeat(32),
+    CLOUDFLARE_API_TOKEN: 'worker-editor',
+    RECOVERY_CLIENT_ID: `${'a'.repeat(32)}.access`,
+    RECOVERY_CLIENT_SECRET: 'restore-secret',
+    RECOVERY_SHA: activeSha,
+    WORKER_ORIGIN: 'https://spelling-flashcards-rehearsal.example.workers.dev',
+    PRACTICE_OBJECT_ID: objectId,
+  };
+  let scheduled = false;
+  const deps = {
+    async run(executable, args, { env: credentials }) {
+      assert.equal(executable, 'cf');
+      assert.ok(args.includes('spelling-flashcards-rehearsal'));
+      assert.equal(credentials.CLOUDFLARE_API_TOKEN, env.CLOUDFLARE_API_TOKEN);
+      assert.equal(credentials.RECOVERY_CLIENT_SECRET, undefined);
+      if (args[1] === 'deployments') {
+        return JSON.stringify({
+          deployments: [{ versions: [{ version_id: activeVersion, percentage: 100 }] }],
+        });
+      }
+      return JSON.stringify({ id: activeVersion, annotations: { 'workers/tag': activeSha } });
+    },
+    async request(url, init) {
+      assert.equal(url.href, env.WORKER_ORIGIN + '/api/maintenance/recovery');
+      assert.equal(init.redirect, 'manual');
+      assert.equal(init.headers['Cf-Access-Client-Secret'], env.RECOVERY_CLIENT_SECRET);
+      assert.ok(!Object.values(init.headers).includes(env.CLOUDFLARE_API_TOKEN));
+      const body = JSON.parse(init.body);
+      assert.equal(body.objectId, objectId);
+      assert.equal(body.activeVersion, activeVersion);
+      assert.equal(body.sourceKey, `checkpoint:baseline:${activeVersion}`);
+      scheduled = true;
+      return new Response(null, { status: 204, headers: { 'X-Practice-Recovery': 'scheduled' } });
+    },
+  };
+  const command = [
+    'rehearsal',
+    'schedule',
+    activeVersion,
+    activeVersion,
+    `checkpoint:baseline:${activeVersion}`,
+  ];
+  await assert.rejects(
+    recoverPractice(command, { ...env, RECOVERY_SHA: 'c'.repeat(40) }, deps),
+    /differs from RECOVERY_SHA/
+  );
+  assert.equal(scheduled, false);
+  assert.equal(await recoverPractice(command, env, deps), 'scheduled');
+  assert.equal(scheduled, true);
 });
