@@ -22,10 +22,8 @@ function invalid(message: string) {
 async function parseAction(request: Request): Promise<SharedAction | undefined> {
   const value = await request.json().catch(() => undefined);
   if (!value || typeof value !== 'object') return;
-  const { kind, id, revision, spelling, promptSentence, sessionId } = value as Record<
-    string,
-    unknown
-  >;
+  const { kind, id, revision, spelling, promptSentence, sessionId, outcome, attemptId } =
+    value as Record<string, unknown>;
   if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id) || typeof revision !== 'string')
     return;
   if (kind === 'add word' && typeof spelling === 'string' && typeof promptSentence === 'string') {
@@ -33,6 +31,17 @@ async function parseAction(request: Request): Promise<SharedAction | undefined> 
   }
   if (kind === 'open session' && (typeof sessionId === 'string' || sessionId === null)) {
     return { kind, id, revision, sessionId };
+  }
+  if (typeof sessionId !== 'string') return;
+  if (
+    kind === 'mark' &&
+    typeof spelling === 'string' &&
+    (outcome === 'correct' || outcome === 'incorrect')
+  ) {
+    return { kind, id, revision, sessionId, spelling, outcome };
+  }
+  if (kind === 'undo' && typeof attemptId === 'string') {
+    return { kind, id, revision, sessionId, attemptId };
   }
 }
 

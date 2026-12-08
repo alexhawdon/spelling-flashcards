@@ -3,18 +3,23 @@ import type { Card } from 'ts-fsrs';
 import {
   activeWords,
   addWord,
+  findWord,
+  markAttempt,
   nextScheduledReview,
   type Practice,
   resumeSession,
   SpellingValidationError,
   startSession,
+  undoAttempt,
 } from '../src/practice';
 import type {
   AddWordAction,
+  MarkAction,
   SharedAction,
   SharedActionResult,
   SharedAttempt,
   SharedPracticeView,
+  UndoAction,
 } from '../src/shared-practice-contract';
 
 export interface SharedPracticeBindings {
@@ -167,6 +172,53 @@ export class SharedPractice extends DurableObject<SharedPracticeBindings> {
     );
   }
 
+  private saveWordCard(spelling: string, card: Card | null) {
+    this.ctx.storage.sql.exec(
+      'UPDATE words SET card = ? WHERE spelling = ?',
+      card ? JSON.stringify(card) : null,
+      spelling
+    );
+  }
+
+  private saveMark(current: CurrentPractice, action: MarkAction, now: Date): boolean {
+    const { practice, sessionId } = current;
+    const step = practice.session?.step;
+    if (
+      sessionId !== action.sessionId ||
+      step?.name !== 'prompt' ||
+      step.spelling !== action.spelling
+    )
+      return false;
+
+    const next = markAttempt(practice, action.outcome, now);
+    const attempt = next.session?.attempts.at(-1);
+    if (next === practice || !next.session || !attempt) return false;
+    this.ctx.storage.sql.exec(
+      'INSERT INTO attempts (id, sessionId, spelling, correct, markedAt, review) VALUES (?, ?, ?, ?, ?, ?)',
+      action.id,
+      sessionId,
+      attempt.spelling,
+      Number(attempt.correct),
+      attempt.markedAt.toISOString(),
+      Number(Boolean(next.session.undo?.previousCard))
+    );
+    this.saveWordCard(attempt.spelling, findWord(next, attempt.spelling)!.card);
+    this.writeSession(sessionId, next.session);
+    return true;
+  }
+
+  private saveUndo(current: CurrentPractice, action: UndoAction, now: Date): boolean {
+    const { practice, sessionId, attempts } = current;
+    const attempt = attempts.at(-1);
+    if (sessionId !== action.sessionId || attempt?.id !== action.attemptId) return false;
+    const next = undoAttempt(practice, now);
+    if (next === practice || !next.session) return false;
+    this.ctx.storage.sql.exec('DELETE FROM attempts WHERE id = ?', attempt.id);
+    this.saveWordCard(attempt.spelling, findWord(next, attempt.spelling)!.card);
+    this.writeSession(sessionId, next.session);
+    return true;
+  }
+
   apply(action: SharedAction): SharedActionResult {
     const { kv, sql } = this.ctx.storage;
     return this.ctx.storage.transactionSync(() => {
@@ -191,6 +243,10 @@ export class SharedPractice extends DurableObject<SharedPracticeBindings> {
       try {
         if (action.kind === 'add word') {
           this.saveWord(practice, action, now);
+        } else if (action.kind === 'mark') {
+          if (!this.saveMark(current, action, now)) return conflict();
+        } else if (action.kind === 'undo') {
+          if (!this.saveUndo(current, action, now)) return conflict();
         } else {
           if (action.sessionId !== sessionId) return conflict();
           const next = practice.session
