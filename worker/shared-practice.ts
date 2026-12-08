@@ -3,18 +3,21 @@ import type { Card } from 'ts-fsrs';
 import {
   activeWords,
   addWord,
+  editWord,
+  findWord,
   nextScheduledReview,
   type Practice,
+  removeWord,
   resumeSession,
   SpellingValidationError,
   startSession,
 } from '../src/practice';
 import type {
-  AddWordAction,
   SharedAction,
   SharedActionResult,
   SharedAttempt,
   SharedPracticeView,
+  WordAction,
 } from '../src/shared-practice-contract';
 
 export interface SharedPracticeBindings {
@@ -156,15 +159,50 @@ export class SharedPractice extends DurableObject<SharedPracticeBindings> {
     this.ctx.storage.kv.put<StoredSession>('session', { id, startedAt, step, undo });
   }
 
-  private saveWord(practice: Practice, action: AddWordAction, now: Date) {
-    const next = addWord(practice, action.spelling, action.promptSentence, now);
-    const word = next.words[next.words.length - 1];
+  private activateWord(word: Practice['words'][number], now: Date) {
     this.ctx.storage.sql.exec(
-      'INSERT INTO words (spelling, promptSentence, addedAt) VALUES (?, ?, ?)',
+      `INSERT INTO words (spelling, promptSentence, addedAt) VALUES (?, ?, ?)
+       ON CONFLICT(spelling) DO UPDATE SET promptSentence = excluded.promptSentence,
+         addedAt = excluded.addedAt, removed = 0, rowid = excluded.rowid`,
       word.spelling,
       word.promptSentence,
       now.toISOString()
     );
+  }
+
+  private removeWordRow(spelling: string) {
+    this.ctx.storage.sql.exec('UPDATE words SET removed = 1 WHERE spelling = ?', spelling);
+  }
+
+  private saveWord(practice: Practice, action: WordAction, now: Date): Practice {
+    if (action.kind === 'add word') {
+      const next = addWord(practice, action.spelling, action.promptSentence, now);
+      this.activateWord(next.words[next.words.length - 1], now);
+      return next;
+    }
+    if (action.kind === 'remove word') {
+      const word = findWord(practice, action.spelling);
+      if (!word || word.removed) return practice;
+      this.removeWordRow(word.spelling);
+      return removeWord(practice, word.spelling);
+    }
+
+    const { originalSpelling, spelling, promptSentence } = action;
+    const next = editWord(practice, originalSpelling, spelling, promptSentence, now);
+    if (next === practice) return practice;
+    const word = findWord(next, spelling.trim())!;
+    if (findWord(next, originalSpelling)?.removed) {
+      this.removeWordRow(originalSpelling);
+      this.activateWord(word, now);
+    } else {
+      this.ctx.storage.sql.exec(
+        'UPDATE words SET spelling = ?, promptSentence = ? WHERE spelling = ?',
+        word.spelling,
+        word.promptSentence,
+        originalSpelling
+      );
+    }
+    return next;
   }
 
   apply(action: SharedAction): SharedActionResult {
@@ -189,8 +227,17 @@ export class SharedPractice extends DurableObject<SharedPracticeBindings> {
       if (action.revision !== revision) return conflict();
 
       try {
-        if (action.kind === 'add word') {
-          this.saveWord(practice, action, now);
+        if (action.kind !== 'open session') {
+          const next = this.saveWord(practice, action, now);
+          if (next === practice) return conflict();
+          const step = next.session?.step;
+          const updated =
+            step?.name === 'prompt' && findWord(next, step.spelling)?.removed
+              ? resumeSession(next, now)
+              : next;
+          if (sessionId && updated.session && updated.session !== practice.session) {
+            this.writeSession(sessionId, updated.session);
+          }
         } else {
           if (action.sessionId !== sessionId) return conflict();
           const next = practice.session
