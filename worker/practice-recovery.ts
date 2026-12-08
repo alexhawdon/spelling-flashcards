@@ -20,6 +20,18 @@ const generationKey = 'writeGeneration';
 const runKey = 'finalizedRecoveryRun';
 const recordKey = (runId: string, kind: 'original' | 'return') => `recovery:${runId}:${kind}`;
 
+async function readReturnRecord(kv: KVNamespace, runId: string, objectId: string) {
+  const record = await kv.get<RecoveryRecord>(recordKey(runId, 'return'), 'json');
+  if (
+    record?.runId === runId &&
+    record.objectId === objectId &&
+    typeof record.bookmark === 'string' &&
+    record.bookmark
+  ) {
+    return record;
+  }
+}
+
 function inspectWord(sql: SqlStorage, spelling: string, before: number | null): RecoveryInspection {
   const stored = sql
     .exec<{ promptSentence: string; addedAt: string; removed: number; card: string | null }>(
@@ -130,7 +142,18 @@ export class PracticeRecovery {
       return { status: 'conflict' };
     }
     if (command.operation === 'restart') {
-      if (command.runId !== this.scheduledRunId) return { status: 'conflict' };
+      if (command.runId !== this.scheduledRunId) {
+        this.busy = true;
+        try {
+          const saved = await readReturnRecord(kv, command.runId, objectId);
+          const current = saved && (await storage.getCurrentBookmark());
+          if (!saved || !current || current >= saved.bookmark) return { status: 'conflict' };
+        } catch {
+          return { status: 'unavailable' };
+        } finally {
+          this.busy = false;
+        }
+      }
       this.ctx.abort('Restarting paused shared practice for recovery.');
     }
     if (this.attempted) return { status: 'conflict' };
@@ -184,17 +207,16 @@ export class PracticeRecovery {
         return { status: 'scheduled' };
       }
 
-      const saved = await kv.get<RecoveryRecord>(recordKey(command.runId, 'return'), 'json');
+      const saved = await readReturnRecord(kv, command.runId, objectId);
       if (
-        !saved?.bookmark ||
-        saved.runId !== command.runId ||
-        saved.objectId !== objectId ||
-        saved.activeVersion !== command.activeVersion ||
-        saved.activeSha !== command.activeSha ||
+        !saved ||
         saved.instanceId === this.instanceId ||
         saved.targetSchemaVersion !== schemaVersion
       )
         return { status: 'conflict' };
+      // A Worker instance can change while the storage rewind is still pending.
+      const current = await storage.getCurrentBookmark();
+      if (!current || current < saved.bookmark) return { status: 'conflict' };
 
       storage.transactionSync(() => {
         if (storage.kv.get(runKey) === command.runId && writeGeneration(storage)) return;

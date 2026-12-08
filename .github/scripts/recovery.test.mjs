@@ -127,6 +127,7 @@ test('recovery preserves both bookmarks before aborting and requires a different
   let aborted = false;
   let failedWrite;
   let blockOriginal;
+  let currentBookmark = 'original-bookmark';
   const env = {
     RECOVERY_PHASE: 'restore',
     WORKER_VERSION: { id: activeVersion, tag: activeSha },
@@ -147,7 +148,7 @@ test('recovery preserves both bookmarks before aborting and requires a different
     storage: {
       kv: { get: (key) => state.get(key), put: (key, value) => state.set(key, value) },
       transactionSync: (fn) => fn(),
-      getCurrentBookmark: async () => 'original-bookmark',
+      getCurrentBookmark: async () => currentBookmark,
       async onNextSessionRestoreBookmark(bookmark) {
         assert.equal(bookmark, 'selected-bookmark');
         const originals = [...records.entries()].filter(([key]) => key.endsWith(':original'));
@@ -198,16 +199,29 @@ test('recovery preserves both bookmarks before aborting and requires a different
   await assert.rejects(recovery.run({ ...run, operation: 'restart' }), /object aborted/);
   assert.equal(aborted, true);
 
-  const fresh = new PracticeRecovery(ctx, env);
-  const restarted = await fresh.run({ ...target, operation: 'status' });
-  const next = { ...run, instanceId: restarted.instanceId, operation: 'finalize' };
+  const resumedTarget = {
+    ...target,
+    activeVersion: crypto.randomUUID(),
+    activeSha: 'c'.repeat(40),
+  };
+  const fresh = new PracticeRecovery(ctx, {
+    ...env,
+    WORKER_VERSION: { id: resumedTarget.activeVersion, tag: resumedTarget.activeSha },
+  });
+  const restarted = await fresh.run({ ...resumedTarget, operation: 'status' });
+  const next = { ...resumedTarget, runId, instanceId: restarted.instanceId, operation: 'finalize' };
   assert.equal((await fresh.run(next)).status, 'conflict');
   state.set('schemaVersion', 3);
+  assert.equal((await fresh.run(next)).status, 'conflict');
+  await assert.rejects(fresh.run({ ...next, operation: 'restart' }), /object aborted/);
+  currentBookmark = 'subsequent-bookmark';
+  assert.equal((await fresh.run({ ...next, operation: 'restart' })).status, 'conflict');
   assert.equal((await fresh.run(next)).status, 'finalized');
-  assert.equal((await fresh.run({ ...target, operation: 'status' })).finalizedRunId, runId);
+  assert.equal((await fresh.run({ ...resumedTarget, operation: 'status' })).finalizedRunId, runId);
 
   state.delete('schemaVersion');
-  const interruptedRun = { ...run, runId: crypto.randomUUID(), instanceId: restarted.instanceId };
+  currentBookmark = 'original-bookmark';
+  const interruptedRun = { ...next, runId: crypto.randomUUID() };
   failedWrite = ':return';
   assert.equal(
     (await fresh.run({ ...interruptedRun, operation: 'schedule', sourceKey })).status,
@@ -216,7 +230,7 @@ test('recovery preserves both bookmarks before aborting and requires a different
   assert.deepEqual(records.get(`recovery:${interruptedRun.runId}:original`).schemaVersion, null);
   assert.equal(records.has(`recovery:${interruptedRun.runId}:return`), false);
   assert.equal((await fresh.run({ ...interruptedRun, operation: 'restart' })).status, 'conflict');
-  assert.equal((await fresh.run({ ...target, operation: 'status' })).canSchedule, false);
+  assert.equal((await fresh.run({ ...resumedTarget, operation: 'status' })).canSchedule, false);
 });
 
 test('maintenance builds keep the intended Worker and isolate recovery from the checkpoint gate', () => {
