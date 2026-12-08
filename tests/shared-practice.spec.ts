@@ -651,6 +651,7 @@ for (const loss of ['before commit', 'after commit'] as const) {
       }
 
       await sessionButton(page, 'Finish session').click();
+      await expect(sessionButton(page, 'Finish session')).toBeHidden();
       await sessionButton(page, 'Progress').click();
       await expect(sessionHistory(page)).toHaveText([
         committed ? /1 of 2 correct/ : /1 of 1 correct/,
