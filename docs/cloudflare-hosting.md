@@ -85,7 +85,8 @@ Use two eligible same-repository PRs and the [disposable production equivalent](
 | Ordinary update and active deployment lookup | Preview A retained its namespace and stable link when updated to deployment `09a2264b-69f9-4b83-a9a5-607f05f202f4` from checked SHA `20fb5a9c3012296277e52153da97910f629f0ca1`. The deployed timestamp identified the active deployment. The trusted publisher separately reconciled the existing deployment `a4322ead-bc67-4ab9-aaed-7396eb133dea` of PR #51 at checked SHA `fecc08546c9a42c3099c6be3aa9e27a9c9c2bd35` without creating another deployment. |
 | Signed-out access | Page, manifest, and practice API redirected to Access on both stable and deployment URLs of the two temporary Previews. Unlisted, expired, and wrong-audience behavior remains to be verified for shared hosted builds. |
 | Checked PR Preview reset, close, and recreation | The scoped publisher reset PR #51 from Preview `0d00031f13a34aeaaf22ecc44462b3db` to `cf06d0e276244f5496734849d3138e5a` while retaining the same stable URL. Cloudflare removed the old namespace and retry retained the replacement. [The actual after-close cleanup](https://github.com/alexhawdon/spelling-flashcards/actions/runs/48091768663) removed the replacement. After reopening #51, CI run `48092100838` produced deployment `9b33cae9-a5c2-42db-902e-fc02af29f582` with a fresh SQLite namespace and zero stored objects. PR #50 and the two temporary Preview namespaces remained present. Signed-in checks of the retired URLs and the full synthetic practice checks remain pending. |
-| Disposable checkpoint and restore | The disposable Worker, separate checkpoint KV, and parent and maintenance Access applications were provisioned. Build validation, prebuilt dry-runs, and browser checks used the disposable build configuration. Hosted checkpoint and point-in-time restore, including reversal, remain release gates. |
+| Disposable checkpoint gate | From [CI run `48102804472`](https://github.com/alexhawdon/spelling-flashcards/actions/runs/48102804472), bootstrap version `eb207d55-fd9a-4b1c-9fda-1f4a57597e29` served an empty Word list and blocked a signed-in save. The publish gate rejected a missing baseline and an invalid checkpoint credential while that version kept 100% of traffic. After the verified empty baseline was stored in private KV, the gate captured a release checkpoint and activated `b7a01677-2f45-4164-ba7c-d9e13c7ce977`. A retry returned the same live version. |
+| Disposable point-in-time restore | The maintenance and paused verification artifacts passed validation and prebuilt dry-runs. The hosted restore and reversal with synthetic practice are pending. |
 
 ## Roll back a legacy release
 
@@ -136,7 +137,7 @@ Use this procedure once at the scheduled shared launch, when the legacy assets-o
    ```
 
 2. Verify the parent and checkpoint Access policies, set the scoped `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, and deploy the same isolated artifact with the same command and arguments, omitting `--dry-run`. Confirm the expected Git SHA tag, the `shared-production-bootstrap` version message, and a single version serving 100% of traffic. Record its version ID. Sign in as a parent and warm the shared store with `GET /api/practice`. Its Word list, latest completed Session, and unfinished Session should be empty. Attempt a save and confirm that the server returns HTTP 503 and a subsequent read stays empty.
-3. With the account owner's credentials, use `cf durable-objects namespaces list` to find the SQLite `SharedPractice` namespace owned by `spelling-flashcards`. Run `cf durable-objects namespaces objects list --namespace-id "$namespace_id"` and confirm the identity of the sole practice object. Allow the list to catch up after the first read. Save the object ID as the `CLOUDFLARE_PRODUCTION_PRACTICE_OBJECT_ID` environment variable.
+3. With the account owner's credentials, use `cf durable-objects namespaces list` to find the SQLite `SharedPractice` namespace owned by `spelling-flashcards`. Run `cf durable-objects namespaces objects list --id "$namespace_id"` and confirm the identity of the sole practice object. Allow the list a few minutes to catch up after the first read. Save the object ID as the `CLOUDFLARE_PRODUCTION_PRACTICE_OBJECT_ID` environment variable.
 4. From the checkout, keep the build settings and supply `CLOUDFLARE_ACCOUNT_ID`, the scoped `CLOUDFLARE_API_TOKEN`, the checkpoint service secret as `CHECKPOINT_CLIENT_SECRET`, the stable production HTTPS origin as `WORKER_ORIGIN`, and the pinned `PRACTICE_OBJECT_ID`. Capture the baseline explicitly.
 
    ```sh
@@ -232,7 +233,7 @@ Keep a reviewed schema-neutral recovery artifact available before accepting shar
    npm exec --no -- cf workers deployments list --worker "$worker"
    npm exec --no -- cf workers versions get "$version" --worker "$worker"
    npm exec --no -- cf durable-objects namespaces list
-   npm exec --no -- cf durable-objects namespaces objects list --namespace-id "$namespace_id"
+   npm exec --no -- cf durable-objects namespaces objects list --id "$namespace_id"
 
    versions_json=$(jq -cn --arg id "$version" '[{version_id: $id, percentage: 100}]')
    npm exec --no -- cf workers deployments create --worker "$worker" --strategy percentage \
