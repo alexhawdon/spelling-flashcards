@@ -17,22 +17,22 @@
     "dev:shared": "npm run dev"
   },
   "engines": {
-    "node": "^20.19.0 || >=22.12.0"
+    "node": ">=24.0.0"
   },
   "dependencies": {
-    "jose": "6.2.19",
-    "ts-fsrs": "5.4.2"
+    "jose": "6.3.1",
+    "ts-fsrs": "6.0.1"
   },
   "devDependencies": {
     "@cloudflare/build-output-utils": "1.0.0-rc.4",
-    "@biomejs/biome": "2.6.9",
+    "@biomejs/biome": "2.6.10",
     "@cloudflare/vite-plugin": "2.0.0-rc.5",
     "@playwright/test": "^1.61.0",
     "@types/node": "^24.0.0",
-    "cf": "1.0.0-rc.6",
+    "cf": "1.0.0-rc.9",
     "miniflare": "5.20261123.1-beta",
-    "typescript": "^6.0.3",
-    "vite": "^8.0.0"
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
   },
   "overrides": {
     "ws": "8.23.0"
