@@ -1,6 +1,6 @@
 import { expect, test as base, type Page } from '@playwright/test';
 import { startSharedWorker } from '../bin/local-shared-worker';
-import { wordsPath } from '../src/shared-practice-contract';
+import { actionsPath, wordsPath } from '../src/shared-practice-contract';
 import { addWord } from './word-list-actions';
 
 const test = base.extend<{ otherPage: Page }>({
@@ -76,7 +76,7 @@ test('a lost response refreshes the list after a committed add', async ({ page, 
   await expect(otherPage.getByRole('button', { name: 'Delete through' })).toHaveCount(1);
 });
 
-test('the word list shows estimated recall in practice order and re-adding clears the schedule', async ({
+test('the word list follows practice order and re-adding clears the schedule', async ({
   page,
   otherPage,
 }) => {
@@ -92,7 +92,7 @@ test('the word list shows estimated recall in practice order and re-adding clear
   const thought = words.getByRole('listitem').filter({ hasText: 'thought' });
   const through = words.getByRole('listitem').filter({ hasText: 'through' });
   await expect(thought.getByText('New word')).toBeVisible();
-  await expect(through.getByText(/Estimated recall \d+%/)).toBeVisible();
+  await expect(through.getByText('Learning', { exact: true })).toBeVisible();
   await through.getByRole('button', { name: 'Delete through' }).click();
   await expect(through).toHaveCount(0);
   await addWord(otherPage, 'through');
@@ -100,4 +100,48 @@ test('the word list shows estimated recall in practice order and re-adding clear
   await otherPage.getByRole('button', { name: 'Practice', exact: true }).click();
   await otherPage.getByRole('button', { name: 'Incorrect', exact: true }).click();
   await expect(otherPage.getByRole('heading', { name: 'through' })).toBeVisible();
+});
+
+async function mark(page: Page, outcome: 'Correct' | 'Incorrect') {
+  const saved = page.waitForResponse(
+    (response) => response.url().endsWith(actionsPath) && response.ok()
+  );
+  await page.getByRole('button', { name: outcome, exact: true }).click();
+  await saved;
+}
+
+test('a word marked only incorrect is still learning', async ({ page, otherPage }) => {
+  await addWord(page, 'through');
+  await page.getByRole('button', { name: 'Practice', exact: true }).click();
+  await mark(page, 'Incorrect');
+  await mark(page, 'Incorrect');
+
+  await otherPage.reload();
+  const word = otherPage.getByRole('listitem').filter({ hasText: 'through' });
+  await expect(word.getByText('Learning', { exact: true })).toBeVisible();
+  await expect(word.getByText(/Estimated recall/)).toHaveCount(0);
+});
+
+test('a missed review shows relearning until the word returns to regular review', async ({
+  page,
+  otherPage,
+}) => {
+  await addWord(page, 'through');
+  await page.getByRole('button', { name: 'Practice', exact: true }).click();
+  await mark(page, 'Correct');
+  await mark(page, 'Correct');
+
+  const word = otherPage.getByRole('listitem').filter({ hasText: 'through' });
+  const estimate = word.getByText(/Estimated recall \d+%/);
+  await otherPage.reload();
+  await expect(estimate).toBeVisible();
+
+  await mark(page, 'Incorrect');
+  await otherPage.reload();
+  await expect(word.getByText('Relearning', { exact: true })).toBeVisible();
+  await expect(estimate).toHaveCount(0);
+
+  await mark(page, 'Correct');
+  await otherPage.reload();
+  await expect(estimate).toBeVisible();
 });

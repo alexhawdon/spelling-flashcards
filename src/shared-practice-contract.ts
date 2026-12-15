@@ -7,9 +7,11 @@ export type SharedWord = {
   promptSentence: string;
 };
 
+export type WordRecall = number | 'new' | 'learning' | 'relearning';
+
 export interface SharedWords {
   revision: string;
-  words: (SharedWord & { recall: number | null })[];
+  words: (SharedWord & { recall: WordRecall })[];
   nextReviewAt: string | null;
 }
 
@@ -17,7 +19,6 @@ export interface SharedTurn {
   revision: string;
   prompt: SharedWord | null;
   nextReviewAt: string | null;
-  canUndo: boolean;
 }
 
 export type WordAction = { revision: string } & (
@@ -25,10 +26,12 @@ export type WordAction = { revision: string } & (
   | { kind: 'delete word'; spelling: string }
 );
 
-export type PracticeAction = { revision: string } & (
-  | { kind: 'mark'; spelling: string; outcome: 'correct' | 'incorrect' }
-  | { kind: 'undo' }
-);
+export interface PracticeAction {
+  kind: 'mark';
+  revision: string;
+  spelling: string;
+  outcome: 'correct' | 'incorrect';
+}
 
 export type SaveResult<View> =
   | { status: 'saved' | 'conflict'; view: View }

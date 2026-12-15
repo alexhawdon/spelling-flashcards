@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { estimatedRecall, readCard, scheduleReview } from '../src/practice';
+import { readCard, scheduleReview, wordRecall } from '../src/practice';
 import type {
   PracticeAction,
   SaveResult,
@@ -15,13 +15,6 @@ type StoredWord = SharedWord & {
   card: string | null;
   due: string | null;
 };
-
-interface UndoMark {
-  attemptId: string;
-  spelling: string;
-  card: string | null;
-  due: string | null;
-}
 
 interface PracticeBindings extends AccessBindings {
   WORKER_VERSION?: { id: string };
@@ -94,15 +87,15 @@ export class SharedPractice extends DurableObject<PracticeBindings> {
       words: rows.map(({ spelling, promptSentence, card }) => ({
         spelling,
         promptSentence,
-        recall: card ? estimatedRecall(readCard(card), now) : null,
+        recall: wordRecall(card ? readCard(card) : null, now),
       })),
       nextReviewAt: firstDue && firstDue > time ? firstDue : null,
     };
   }
 
   private turn(now: Date): SharedTurn {
-    const { kv, sql } = this.ctx.storage;
-    const base = { revision: this.revision(), canUndo: kv.get('undoMark') !== undefined };
+    const { sql } = this.ctx.storage;
+    const revision = this.revision();
 
     const time = now.toISOString();
     const due = sql
@@ -118,7 +111,7 @@ export class SharedPractice extends DurableObject<PracticeBindings> {
           'SELECT spelling, promptSentence FROM words WHERE due IS NULL ORDER BY addedAt, spelling LIMIT 1'
         )
         .toArray()[0];
-    if (ready) return { ...base, prompt: ready, nextReviewAt: null };
+    if (ready) return { revision, prompt: ready, nextReviewAt: null };
 
     const next = sql
       .exec<SharedWord & { due: string }>(
@@ -127,7 +120,7 @@ export class SharedPractice extends DurableObject<PracticeBindings> {
       )
       .toArray()[0];
     return {
-      ...base,
+      revision,
       prompt: next ? { spelling: next.spelling, promptSentence: next.promptSentence } : null,
       nextReviewAt: next?.due ?? null,
     };
@@ -145,7 +138,7 @@ export class SharedPractice extends DurableObject<PracticeBindings> {
 
   saveWord(action: WordAction): SaveResult<SharedWords> {
     this.ensureSchema();
-    const { kv, sql } = this.ctx.storage;
+    const { sql } = this.ctx.storage;
     return this.ctx.storage.transactionSync(() => {
       if (action.revision !== this.revision()) {
         return { status: 'conflict', view: this.wordList() };
@@ -171,7 +164,6 @@ export class SharedPractice extends DurableObject<PracticeBindings> {
           .exec('DELETE FROM words WHERE spelling = ? RETURNING spelling', spelling)
           .toArray();
         if (!deleted.length) return { status: 'conflict', view: this.wordList() };
-        if (kv.get<UndoMark>('undoMark')?.spelling === spelling) kv.delete('undoMark');
       }
       this.advanceRevision();
       return { status: 'saved', view: this.wordList() };
@@ -180,45 +172,24 @@ export class SharedPractice extends DurableObject<PracticeBindings> {
 
   saveMark(action: PracticeAction): SaveResult<SharedTurn> {
     this.ensureSchema();
-    const { kv, sql } = this.ctx.storage;
+    const { sql } = this.ctx.storage;
     return this.ctx.storage.transactionSync(() => {
       const now = new Date();
       if (action.revision !== this.revision()) {
         return { status: 'conflict', view: this.turn(now) };
       }
 
-      if (action.kind === 'undo') {
-        const undo = kv.get<UndoMark>('undoMark');
-        if (!undo) return { status: 'conflict', view: this.turn(now) };
-        const word = sql
-          .exec<SharedWord>(
-            'UPDATE words SET card = ?, due = ? WHERE spelling = ? RETURNING spelling, promptSentence',
-            undo.card,
-            undo.due,
-            undo.spelling
-          )
-          .one();
-        sql.exec('DELETE FROM attempts WHERE id = ?', undo.attemptId);
-        kv.delete('undoMark');
-        this.advanceRevision();
-        return { status: 'saved', view: { ...this.turn(now), prompt: word } };
-      }
-
       const word = sql
-        .exec<StoredWord>(
-          'SELECT spelling, promptSentence, card, due FROM words WHERE spelling = ?',
-          action.spelling
-        )
+        .exec<{ card: string | null }>('SELECT card FROM words WHERE spelling = ?', action.spelling)
         .toArray()[0];
       if (!word) return { status: 'conflict', view: this.turn(now) };
 
       const correct = action.outcome === 'correct';
       const card = scheduleReview(word.card ? readCard(word.card) : null, correct, now);
-      const attemptId = crypto.randomUUID();
       sql.exec(
         'INSERT INTO attempts (id, spelling, correct, markedAt, review) VALUES (?, ?, ?, ?, ?)',
-        attemptId,
-        word.spelling,
+        crypto.randomUUID(),
+        action.spelling,
         Number(correct),
         now.toISOString(),
         Number(word.card !== null)
@@ -227,14 +198,8 @@ export class SharedPractice extends DurableObject<PracticeBindings> {
         'UPDATE words SET card = ?, due = ? WHERE spelling = ?',
         JSON.stringify(card),
         card.due.toISOString(),
-        word.spelling
+        action.spelling
       );
-      kv.put<UndoMark>('undoMark', {
-        attemptId,
-        spelling: word.spelling,
-        card: word.card,
-        due: word.due,
-      });
       this.advanceRevision();
       return { status: 'saved', view: this.turn(now) };
     });

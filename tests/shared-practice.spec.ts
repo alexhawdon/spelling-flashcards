@@ -45,6 +45,7 @@ test('practice keeps showing prompts and the header reports when reviews are cau
   await expect(caughtUp).toBeVisible();
   await expect(page.getByRole('heading', { name: 'thought' })).toBeVisible();
   const nextReview = caughtUp.locator('time');
+  await expect(nextReview).toHaveText('in 1 minute');
   const originalDue = await nextReview.getAttribute('datetime');
   await page.getByRole('button', { name: 'Correct', exact: true }).click();
   await expect(nextReview).not.toHaveAttribute('datetime', originalDue!);
@@ -57,31 +58,33 @@ test('practice keeps showing prompts and the header reports when reviews are cau
   await expect(page.getByRole('button', { name: 'Progress' })).toHaveCount(0);
 });
 
-test('another parent can undo the last mark and re-mark the word', async ({
+test('practice has only reveal and marking controls and rejects old undo requests', async ({
   page,
-  browser,
   worker,
 }) => {
   await addWord(page, 'through');
+  await expect(page.getByRole('main').getByRole('button', { name: 'Practise' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Practice', exact: true }).click();
   await page.getByRole('button', { name: 'Correct', exact: true }).click();
-  await expect(page.locator('#review-status')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'All caught up' })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('button')).toHaveText([
+    'Show',
+    'Correct',
+    'Incorrect',
+  ]);
 
-  const secondParent = await browser.newContext({
-    extraHTTPHeaders: await worker.signIn('second-parent'),
+  const headers = await worker.signIn('first-parent');
+  const revision = (
+    (await (
+      await worker.dispatchFetch(worker.url + practicePath, { headers })
+    ).json()) as SharedTurn
+  ).revision;
+  const response = await worker.dispatchFetch(worker.url + actionsPath, {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json', Origin: worker.url },
+    body: JSON.stringify({ kind: 'undo', revision }),
   });
-  try {
-    const other = await secondParent.newPage();
-    await other.goto(worker.url);
-    await other.getByRole('button', { name: 'Practice', exact: true }).click();
-    await other.getByRole('button', { name: 'Undo', exact: true }).click();
-    await expect(other.getByRole('heading', { name: 'through' })).toBeVisible();
-    await expect(other.getByRole('button', { name: 'Undo', exact: true })).toBeHidden();
-    await other.getByRole('button', { name: 'Incorrect', exact: true }).click();
-    await expect(other.locator('#review-status')).toBeVisible();
-  } finally {
-    await secondParent.close();
-  }
+  expect(response.status).toBe(400);
 });
 
 test('two marks from the same revision result in one save and one conflict', async ({

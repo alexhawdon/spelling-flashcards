@@ -1,4 +1,4 @@
-export const currentPracticeSchema = 4;
+export const currentPracticeSchema = 5;
 const schemaKey = 'schemaVersion';
 
 export function isPracticeSchemaVersion(value: unknown): value is number {
@@ -66,6 +66,7 @@ export function initializePracticeSchema(storage: DurableObjectStorage) {
       kv.delete('session');
       kv.put('revision', crypto.randomUUID());
     }
+    if (version < 5) kv.delete('undoMark');
     if (version < currentPracticeSchema) kv.put(schemaKey, currentPracticeSchema);
   });
 }

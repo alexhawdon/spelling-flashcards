@@ -39,7 +39,6 @@ function practiceAction(
   revision: string
 ): PracticeAction | undefined {
   const { kind, spelling, outcome } = value;
-  if (kind === 'undo') return { kind, revision };
   if (
     kind === 'mark' &&
     typeof spelling === 'string' &&

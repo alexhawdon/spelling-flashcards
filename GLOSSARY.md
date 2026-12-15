@@ -42,4 +42,4 @@ The state shown in the header when there are no **New words** or **Due words**. 
 
 **Estimated recall**
 
-FSRS's estimate of how likely the child is to remember a **Word** at the current time, shown as a percentage on the **Word list**.
+FSRS's estimate of how likely the child is to remember a **Word** at the current time, shown as a percentage for words in regular review. The **Word list** labels short-term learning states **Learning** or **Relearning**.

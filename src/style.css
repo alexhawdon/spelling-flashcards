@@ -95,11 +95,6 @@ h1 {
 }
 
 .page-heading {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.75rem;
   margin-bottom: 1rem;
 }
 
@@ -287,23 +282,14 @@ input {
   overflow-wrap: anywhere;
 }
 
-.practice-actions,
-.practice-controls {
+.practice-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.65rem;
 }
 
-.practice-controls {
-  margin-top: 1rem;
-}
-
-.practice-actions button,
-.practice-controls button {
-  flex: 1;
-}
-
 .practice-actions button {
+  flex: 1;
   padding-inline: 0.6rem;
 }
 
@@ -319,9 +305,5 @@ input {
   .practice-card {
     gap: 0.5rem;
     padding-block: 0.75rem;
-  }
-
-  .practice-controls {
-    margin-top: 0.5rem;
   }
 }

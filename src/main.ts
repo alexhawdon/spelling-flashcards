@@ -12,13 +12,28 @@ import type {
   SharedWord,
   SharedWords,
   WordAction,
+  WordRecall,
 } from './shared-practice-contract';
 import './style.css';
 
 const app = document.querySelector<HTMLElement>('#app')!;
 const header = document.querySelector<HTMLElement>('.site-header')!;
 const navigation = header.querySelector<HTMLElement>('#app-navigation')!;
-const reviewDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+const memoryLabels = {
+  new: 'New word',
+  learning: 'Learning',
+  relearning: 'Relearning',
+} satisfies Record<Exclude<WordRecall, number>, string>;
+const relativeReviewTime = new Intl.RelativeTimeFormat('en-GB');
+const minuteMs = 60_000;
+const reviewUnits = [
+  ['year', 365 * 24 * 60],
+  ['month', 30 * 24 * 60],
+  ['week', 7 * 24 * 60],
+  ['day', 24 * 60],
+  ['hour', 60],
+  ['minute', 1],
+] as const;
 
 const navigationButtons = {
   words: navigation.querySelector<HTMLButtonElement>('#nav-words')!,
@@ -53,10 +68,12 @@ function showReviewStatus(nextReviewAt: string | null) {
   if (nextReviewAt && remaining > 0) {
     const time = find<HTMLTimeElement>('time', status);
     time.dateTime = nextReviewAt;
-    time.textContent = reviewDate.format(new Date(nextReviewAt));
+    const minutes = Math.ceil(remaining / minuteMs);
+    const [unit, minutesPerUnit] = reviewUnits.find(([, size]) => minutes >= size) ?? ['minute', 1];
+    time.textContent = relativeReviewTime.format(Math.round(minutes / minutesPerUnit), unit);
     reviewTimer = setTimeout(
       () => showReviewStatus(nextReviewAt),
-      Math.min(remaining, 2_147_483_647)
+      remaining % minuteMs || minuteMs
     );
   }
 }
@@ -95,8 +112,6 @@ async function run(task: () => Promise<void>) {
 function renderWords(data: SharedWords, draft?: SharedWord, focus = '#spelling') {
   mount('#word-list-view');
   showReviewStatus(data.nextReviewAt);
-  const practice = find<HTMLButtonElement>('#practice-button');
-  practice.addEventListener('click', () => open('practice'));
 
   const spelling = find<HTMLInputElement>('#spelling');
   const sentence = find<HTMLInputElement>('#prompt-sentence');
@@ -166,7 +181,10 @@ function renderWords(data: SharedWords, draft?: SharedWord, focus = '#spelling')
     }
     const memory = document.createElement('p');
     memory.className = 'word-memory';
-    memory.textContent = word.recall === null ? 'New word' : `Estimated recall ${word.recall}%`;
+    memory.textContent =
+      typeof word.recall === 'number'
+        ? `Estimated recall ${word.recall}%`
+        : memoryLabels[word.recall];
     details.append(memory);
     const remove = document.createElement('button');
     remove.type = 'button';
@@ -180,11 +198,6 @@ function renderWords(data: SharedWords, draft?: SharedWord, focus = '#spelling')
     list.append(row);
   }
   find(focus).focus();
-}
-
-function updateFullscreenLabel() {
-  const button = app.querySelector('#fullscreen');
-  if (button) button.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen';
 }
 
 function renderTurn(turn: SharedTurn, focus = 'h1') {
@@ -244,23 +257,6 @@ function renderTurn(turn: SharedTurn, focus = 'h1') {
     detail.hidden = false;
   }
 
-  const undo = find('#undo');
-  undo.hidden = !turn.canUndo;
-  undo.addEventListener('click', () => save({ kind: 'undo', revision: turn.revision }));
-
-  const fullscreen = find('#fullscreen');
-  if (document.fullscreenEnabled) {
-    fullscreen.hidden = false;
-    fullscreen.addEventListener('click', async () => {
-      try {
-        if (document.fullscreenElement) await document.exitFullscreen();
-        else await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
-      } catch {
-        showError('Could not change full screen mode.');
-      }
-    });
-    updateFullscreenLabel();
-  }
   find(focus).focus();
 }
 
@@ -289,9 +285,6 @@ async function loadTurn() {
 function open(destination: keyof typeof navigationButtons) {
   void run(async () => {
     view = destination;
-    if (view !== 'practice' && document.fullscreenElement) {
-      await document.exitFullscreen().catch(() => {});
-    }
     showReviewStatus(null);
     if (view === 'practice') {
       mount('#practice-view');
@@ -302,7 +295,6 @@ function open(destination: keyof typeof navigationButtons) {
     mount('#word-list-view');
     find('#empty-list').hidden = true;
     find('form').hidden = true;
-    find('#practice-button').hidden = true;
     try {
       renderWords(await readSharedWords(), undefined, 'h1');
     } catch (error) {
@@ -311,7 +303,6 @@ function open(destination: keyof typeof navigationButtons) {
   });
 }
 
-document.addEventListener('fullscreenchange', updateFullscreenLabel);
 navigationButtons.words.addEventListener('click', () => open('words'));
 navigationButtons.practice.addEventListener('click', () => open('practice'));
 open('words');
