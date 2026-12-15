@@ -28,7 +28,7 @@
     "@biomejs/biome": "2.6.9",
     "@cloudflare/vite-plugin": "2.0.0-rc.5",
     "@playwright/test": "^1.61.0",
-    "@types/node": "^24.0.0",
+    "@types/node": "^26.6.11",
     "cf": "1.0.0-rc.6",
     "miniflare": "5.20261123.1-beta",
     "typescript": "^6.0.3",
