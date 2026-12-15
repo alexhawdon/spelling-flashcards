@@ -18,27 +18,15 @@ The collection of **Words** a parent makes available for spelling practice.
 
 **Removed word**
 
-A **Word** taken out of the **Word list**. Shared practice deletes its review schedule and keeps its past **Attempts**. The browser-local list also keeps its schedule.
+A **Word** taken out of the **Word list**. Its review schedule is deleted and its past **Attempts** are kept.
 
 **New word**
 
-A **Word** on the **Word list** awaiting its first mark since it was added.
+A **Word** on the **Word list** with no review schedule.
 
 **Due word**
 
 A previously practised **Word** on the **Word list** whose next review time has arrived.
-
-**Recent word**
-
-A **Word** added within the past seven days. The browser-local app gives recent words priority in a **Session** when they are new or due.
-
-**Session**
-
-In the browser-local app, a period of spelling practice that a parent can end at any time.
-
-**Unfinished session**
-
-A **Session** the parent can resume after leaving the app. It may contain marked **Attempts** and a current word still awaiting a mark.
 
 **Attempt**
 
@@ -50,4 +38,8 @@ A marked **Attempt** on a **Word** that already has a review schedule.
 
 **Caught up**
 
-The state of shared practice when there are no **New words** or **Due words**. A parent can keep practising with an early review.
+The state shown in the header when there are no **New words** or **Due words**. Practice offers the earliest future review.
+
+**Estimated recall**
+
+FSRS's estimate of how likely the child is to remember a **Word** at the current time, shown as a percentage on the **Word list**.

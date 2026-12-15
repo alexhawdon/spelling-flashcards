@@ -2,8 +2,8 @@ import { createServer } from 'node:http';
 import { buffer } from 'node:stream/consumers';
 import { startSharedWorker } from './local-shared-worker.ts';
 
-const hostname = '127.0.0.1';
-const port = 4174;
+const hostname = process.env.SPELLING_DEV_HOST ?? '127.0.0.1';
+const port = Number(process.env.SPELLING_DEV_PORT ?? '4174');
 const origin = `http://${hostname}:${port}`;
 const worker = await startSharedWorker({ storagePath: '.cloudflare/state/shared-preview' });
 const testIdentity = await worker.signIn('local-parent', worker.audience, '24h');
@@ -17,7 +17,9 @@ const server = createServer(async (request, response) => {
     }
     for (const [name, value] of Object.entries(testIdentity)) headers.set(name, value);
 
-    const result = await worker.dispatchFetch(new URL(request.url ?? '/', origin), {
+    const browserOrigin = request.headers.host ? `http://${request.headers.host}` : origin;
+    const target = new URL(request.url ?? '/', browserOrigin);
+    const result = await worker.dispatchFetch(target, {
       method,
       headers: Object.fromEntries(headers),
       body: method === 'GET' || method === 'HEAD' ? undefined : await buffer(request),

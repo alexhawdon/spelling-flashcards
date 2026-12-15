@@ -9,12 +9,5 @@
     "types": ["node", "vite/client"],
     "allowImportingTsExtensions": true
   },
-  "include": [
-    "src",
-    "tests",
-    "playwright.config.ts",
-    "vite.config.ts",
-    "bin/**/*.ts",
-    "playwright.shared.config.ts"
-  ]
+  "include": ["src", "tests", "playwright.config.ts", "vite.config.ts", "bin/**/*.ts"]
 }

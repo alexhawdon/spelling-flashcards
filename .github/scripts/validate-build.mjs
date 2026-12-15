@@ -98,7 +98,7 @@ export async function validateBuildOutput(directory, target, { isolated = true }
         ACCESS_ISSUER: { type: 'text', value: target.issuer },
         ACCESS_AUDIENCE: { type: 'text', value: target.audience },
       },
-      exports: { SharedPractice: { type: 'durable-object', storage: 'sqlite' } },
+      exports: target.exports ?? { SharedPractice: { type: 'durable-object', storage: 'sqlite' } },
     }),
     'unexpected Worker target, routing, Access settings, bindings or class exports'
   );

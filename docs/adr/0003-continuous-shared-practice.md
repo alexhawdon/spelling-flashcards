@@ -1,5 +1,7 @@
 # Keep shared practice continuous
 
+The practice display, word list, and recovery decisions in this record are superseded by [ADR 0004](0004-review-queue-and-releases.md).
+
 Shared practice uses the existing Worker, Cloudflare Access policy, and SQLite Durable Object from [ADR 0002](0002-share-practice-in-a-sqlite-durable-object.md). Parents can open Practice and start marking words immediately. Opening, leaving, and revealing a prompt are browser actions.
 
 - SQLite selects the earliest due review, then the earliest added new word. When both are exhausted, show **All caught up**, the next scheduled review, and **Keep practising**. Keep practising offers the earliest future review and keeps offering prompts on that visit. The screen identifies early reviews. An early mark counts as a review and updates FSRS.

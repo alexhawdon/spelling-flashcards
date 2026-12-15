@@ -1,5 +1,10 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 
+export interface AccessBindings {
+  ACCESS_ISSUER: string;
+  ACCESS_AUDIENCE: string;
+}
+
 let keySet: { issuer: string; keys: ReturnType<typeof createRemoteJWKSet> } | undefined;
 
 async function accessClaims(request: Request, issuer: string, audience: string) {
@@ -34,14 +39,4 @@ export async function hasAccess(request: Request, issuer: string, audience: stri
     claims.email.length > 0 &&
     claims.common_name === undefined
   );
-}
-
-export async function hasServiceAccess(
-  request: Request,
-  issuer: string,
-  audience: string,
-  clientId: string
-) {
-  const claims = await accessClaims(request, issuer, audience);
-  return claims?.common_name === clientId && claims.sub === '' && claims.email === undefined;
 }

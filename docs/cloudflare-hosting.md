@@ -26,26 +26,13 @@ Spelling Flashcards uses Cloudflare Workers and Access on the Free plans. The sh
    npm exec --no -- cf previews delete access-check --worker spelling-flashcards-preview
    ```
 
-## Publish the first legacy build
-
-After the production placeholder passes its Access checks, you can publish production manually while the deployment workflow awaits review. Choose a reviewed CI run with successful **Project checks** and **Browser tests**. Use the full Git SHA from its `vite-dist-<sha>` artifact name, which identifies the checked build. From the repository root, fill in the run ID and SHA.
-
-```sh
-run_id='CI run ID'
-revision='full SHA from the artifact name'
-site=$(mktemp -d)
-gh run download "$run_id" --name "vite-dist-$revision" --dir "$site"
-npm exec --no -- cf deploy "$site" --tag "$revision"
-```
-
-Record the Git SHA and the Cloudflare version printed by the CLI, then verify the active deployment and repeat the Access checks against the app and a real static asset.
-
 ## Connect GitHub Actions
 
 1. Add the **repository variable** `CLOUDFLARE_ACCOUNT_ID` in **Settings → Secrets and variables → Actions**. Create two environments named `cloudflare-production` and `cloudflare-preview`. For each, choose **Selected branches and tags**, add the branch `main`, and leave tags unselected. [GitHub deployment environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
 2. In Cloudflare, open **Manage Account → Account API Tokens** and create two account-owned tokens with **Individual Workers** scope. Grant the production token **Editor** on `spelling-flashcards`. Grant the preview token **Editor** on `spelling-flashcards-preview` for publishing and deleting named Previews. In GitHub, add each token directly as an **environment secret** named `CLOUDFLARE_API_TOKEN` in its matching environment. [Per-Worker roles and tokens](https://developers.cloudflare.com/workers/authorization/workers/)
 3. Under **Settings → Actions → Policies**, scope an active event policy to `.github/workflows/cloudflare-previews.yml` and allow `workflow_run`, `workflow_dispatch`, `pull_request_target`, and `schedule`. GitHub blocks `pull_request_target` by default on public repositories. The cleanup handler uses the exception to run trusted code from `main` when a PR targeting `main` closes, even if it has conflicts. [GitHub event policies](https://docs.github.com/en/actions/how-tos/administer/control-workflow-execution#restrict-events)
-4. Set the repository variables `CLOUDFLARE_ACCESS_ISSUER`, `CLOUDFLARE_PRODUCTION_ACCESS_AUDIENCE`, and `CLOUDFLARE_PREVIEW_ACCESS_AUDIENCE` from the Access applications. Follow [the shared launch procedure](#launch-shared-practice) before enabling production publishing.
+4. Create a dedicated account token with the **Workers Scripts Write** permission for starting the database Workflow, and store it as the `CLOUDFLARE_WORKFLOW_API_TOKEN` secret in the `cloudflare-production` environment. The regular individual Worker Editor token publishes and activates Worker versions. [Workflow instance permissions](https://developers.cloudflare.com/api/workflows/instances/methods/create/)
+5. Set the repository variables `CLOUDFLARE_ACCESS_ISSUER`, `CLOUDFLARE_PRODUCTION_ACCESS_AUDIENCE`, and `CLOUDFLARE_PREVIEW_ACCESS_AUDIENCE` from the Access applications. Follow [the shared launch procedure](#launch-shared-practice) before enabling production publishing.
 
 ## Publish, reset, and retire PR Previews
 
@@ -64,52 +51,22 @@ Find the numeric CI run ID in its GitHub Actions URL. Find the existing Preview 
 ### Reconcile an interrupted publish
 
 - **Preview.** Inspect the named Preview and its active deployment. The publisher confirms the active deployment by matching its creation timestamp to the Preview's deployment timestamp, then comparing the deployment's Git SHA annotation to the checked merge SHA. Rerun the trusted workflow for the still-current build or dispatch `publish` with its CI run ID. A prior successful upload is reported with its existing deployment ID. For an interrupted reset, rerun with the same original Preview ID. After the seven-day artifact retention period, rerun CI to produce and test a fresh artifact.
-- **Production.** In **Workers & Pages → spelling-flashcards → Deployments**, find the version serving 100% and read its Git SHA tag, version ID, and version message. A checked live release uses the message `shared-production run <CI run ID>`. The publisher checks the active identity before retrying. Rerun the failed jobs only for the current `main` SHA. If the artifact has expired, rerun all jobs to produce and test a fresh artifact. For a bad release already serving traffic, see [roll back Worker code](#roll-back-worker-code) or [rewind shared practice](#rewind-shared-practice).
+- **Production.** In **Workers & Pages → spelling-flashcards → Deployments**, find the version serving 100% and read its Git SHA tag, version ID, and version message. A checked live release uses the message `shared-production run <CI run ID>`. Find its associated GitHub release by its `prod-<Git SHA>` tag. Rerun CI for current `main` to complete an interrupted release. GitHub keeps the release in draft until `production.json` is attached. The publisher checks the active deployment and reuses an existing bookmark on retry. If a published release has already been rolled back, a fresh release requires a new commit.
 
 ## Launch shared practice
 
-1. Review the checked PR build and verify the private Preview. Open the app separately as each parent, add a synthetic Word, mark it, and continue after **All caught up**. Verify the other parent sees the same practice and Progress. Check that a second named Preview has separate storage and that the page, a real asset, and the API require sign-in. The legacy browser-local build keeps its practice in IndexedDB.
-2. Confirm the parent Access policy on the stable production address. When ready to launch, set `SHARED_PRACTICE_RELEASES_ENABLED` to `true` and run **CI** on current `main`. The production job validates the checked artifact, confirms its Git revision is current, and publishes it after the browser suite passes.
-3. Check that the reported version is serving 100% of traffic and carries the checked Git SHA. Verify that a signed-out request is redirected to Access. Have both parents sign in and check the same empty Word list before starting shared practice.
+1. Open the checked private Preview separately as each parent. Add a synthetic Word, mark it, and verify that Practice continues while the header shows **All caught up**. Check that both parents see the same Word list and recall estimate, and that a separate Preview has its own storage. Verify that the page and API require sign-in.
+2. Confirm the production Access policy. At the agreed launch, enable the repository variable `SHARED_PRACTICE_RELEASES_ENABLED` and run **CI** on current `main`. Subsequent checked main builds use the same release workflow. A build superseded by a newer main commit is skipped.
+3. Check the **Releases** page for the published `prod-<Git SHA>` release. Its `production.json` asset records the Worker version, Durable Object ID, schema, capture time, and opaque bookmark. The release holds deployment metadata. Cloudflare account permissions control access to the practice data.
+4. Verify the reported Worker version serves 100% of production traffic. Confirm that each parent sees the same initial Word list and that a signed-out request redirects to Access. The earlier browser-local deployment stored its data in IndexedDB.
 
-## Roll back Worker code
+## Restore a production release
 
-If the problem is limited to the application code, identify a checked version compatible with the current schema and Durable Object class. Select it under **Workers & Pages → spelling-flashcards → Deployments → Rollback**, then verify the active version, sign-in, and practice. A change to the Durable Object class lifecycle can prevent rollback in Cloudflare. In that case deploy a checked compatible build that retains the existing class export. [Cloudflare Worker rollbacks](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/)
+Normally fix forward through CI. For an emergency rollback, ask users to stop practising until you have checked the result. Wait for any production promotion to finish and hold further releases. Restoring code and restoring storage are separate actions in the same **Production release** workflow.
 
-## Rewind shared practice
+1. In **GitHub → Releases**, choose a published production release and confirm the version and captured time in its `production.json` asset.
+2. In **Actions → Production release → Run workflow**, choose `main` and enter the release tag. **Rewind the shared database** defaults to enabled. Clear it for a code-only rollback when the selected Worker can read the current database schema. A rewind replaces the data with the selected release's snapshot, so changes after its capture are lost. Cloudflare accepts bookmarks within 30 days. [Worker rollbacks](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/) · [Durable Object recovery](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#pitr-point-in-time-recovery-api)
+3. The job checks that the target Worker version still exists and matches the release. With rewind enabled, the Cloudflare Workflow checks the object ID, schedules and confirms the restore, and records a return bookmark in the Workflow instance before GitHub activates the selected Worker version. A failed or expired rewind stops the job before it activates the selected code. If a run fails midway, inspect the Workflow instance and the active Worker version before starting another restore.
+4. Verify that the release's Worker version serves 100% of traffic. Have a signed-in parent reload the app, check the Word list and next prompt, and make a fresh save. Resume normal use and releases after verification.
 
-Cloudflare retains 30 days of Durable Object history. A rewind replaces the current database state with the selected past state, including its review schedules and Attempts. Use a separately stored export if you need a longer-lived copy or plan to remove a namespace. [Cloudflare point-in-time recovery and export](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#pitr-point-in-time-recovery-api)
-
-### Enable maintainer access
-
-Create an Access application matching the production hostname and exact path `/api/maintenance/recovery`. Give it a Service Auth policy scoped to a dedicated maintainer service token. Put its audience and client ID into the repository variables `CLOUDFLARE_PRODUCTION_RECOVERY_AUDIENCE` and `CLOUDFLARE_PRODUCTION_RECOVERY_CLIENT_ID`. Keep the secret in the maintainer's credential store. The checked production build includes the endpoint when both variables are configured. Confirm parent sign-ins cannot invoke it. [Access path matching](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/) · [Service tokens](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/)
-
-### Restore from a timestamp or bookmark
-
-1. Coordinate with both parents to stop using the app during recovery. Let any deployment finish and hold further releases. Record the active Worker version and check that it can open the target schema.
-2. From a private shell, set `WORKER_ORIGIN` to the stable HTTPS production hostname, and load `RECOVERY_CLIENT_ID` and `RECOVERY_CLIENT_SECRET` from the credential store. Capture the current bookmark privately so you have a recovery point even if the restore response is lost.
-
-   ```sh
-   export RECOVERY_CLIENT_ID RECOVERY_CLIENT_SECRET
-   recovery() {
-     curl --silent --show-error --fail-with-body --max-time 30 \
-       --variable '%RECOVERY_CLIENT_ID' --variable '%RECOVERY_CLIENT_SECRET' \
-       --expand-header 'Cf-Access-Client-Id: {{RECOVERY_CLIENT_ID}}' \
-       --expand-header 'Cf-Access-Client-Secret: {{RECOVERY_CLIENT_SECRET}}' \
-       --header 'Content-Type: application/json' --data "$1" \
-       "${WORKER_ORIGIN}/api/maintenance/recovery"
-   }
-
-   recovery '{"operation":"status"}'
-   ```
-
-3. Schedule the restore once. Supply a UTC timestamp within the last 30 days or an existing bookmark for this object. Save the returned `returnBookmark` privately before requesting the restart.
-
-   ```sh
-   recovery '{"operation":"restore","at":"2026-12-15T08:00:00Z"}'
-   recovery '{"operation":"restart","returnBookmark":"<returnBookmark>"}'
-   recovery '{"operation":"status"}'
-   ```
-
-   An explicit restart may return HTTP 503 when the object aborts. Check status and compare the signed-in Word list, Practice and Progress with the expected past state. If the current bookmark is still before the return bookmark, the restart can be retried with that same return bookmark. To reverse the rewind, schedule a new restore with `{"operation":"restore","bookmark":"<returnBookmark>"}` and apply it the same way.
-4. Reload any open tabs before resuming practice, and check a fresh save. Resume releases after checking the restored state.
+The recovery code runs through the production Worker's Cloudflare Workflow. Its invocation comes from GitHub Actions through Cloudflare's account API. Cloudflare keeps the return bookmark in the restricted Workflow instance. Verify the first end-to-end release and rewind against disposable data before relying on it for a production incident. [Cloudflare Workflow triggers](https://developers.cloudflare.com/workflows/build/trigger-workflows/)

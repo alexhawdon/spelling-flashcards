@@ -3,12 +3,10 @@ import {
   type PracticeAction,
   practicePath,
   type SaveResult,
-  weeklyReviewsPath,
   type WordAction,
   wordsPath,
 } from '../src/shared-practice-contract';
-import { hasAccess } from './access';
-import { type AccessBindings, handleRecovery, recoveryPath } from './recovery';
+import { type AccessBindings, hasAccess } from './access';
 import type { SharedPractice } from './shared-practice';
 
 export { SharedPractice } from './shared-practice';
@@ -25,16 +23,6 @@ function write<View>(result: SaveResult<View>) {
 
 function invalid(message: string) {
   return json({ status: 'invalid', message }, 400);
-}
-
-function isTimeZone(value: string | null): value is string {
-  if (!value || value.length > 100) return false;
-  try {
-    new Intl.DateTimeFormat('en-GB', { timeZone: value });
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function wordAction(value: Record<string, unknown>, revision: string): WordAction | undefined {
@@ -57,7 +45,7 @@ function practiceAction(
     typeof spelling === 'string' &&
     (outcome === 'correct' || outcome === 'incorrect')
   ) {
-    return { kind, revision, spelling, outcome, early: value.early === true };
+    return { kind, revision, spelling, outcome };
   }
 }
 
@@ -67,11 +55,6 @@ export default {
     const path = url.pathname;
     const namespace = ctx.exports
       .SharedPractice as unknown as DurableObjectNamespace<SharedPractice>;
-    if (path === recoveryPath) {
-      return handleRecovery(request, env, (command) =>
-        namespace.getByName('practice').recover(command)
-      );
-    }
     if (!(await hasAccess(request, env.ACCESS_ISSUER, env.ACCESS_AUDIENCE))) {
       return json({ message: 'Sign in to view shared practice.' }, 401);
     }
@@ -79,27 +62,13 @@ export default {
     const practice = namespace.getByName('practice');
     if (request.method === 'GET') {
       if (path === wordsPath) return json(await practice.readWords());
-      if (path === practicePath)
-        return json(await practice.readTurn(url.searchParams.has('early')));
-      if (path === weeklyReviewsPath) {
-        const before = url.searchParams.get('before');
-        const timeZone = url.searchParams.get('timeZone');
-        if (
-          !isTimeZone(timeZone) ||
-          (before !== null &&
-            (!Number.isFinite(Date.parse(before)) || new Date(before).toISOString() !== before))
-        ) {
-          return invalid('Invalid weekly review calendar or cursor.');
-        }
-        return json(await practice.readWeeklyReviews(timeZone, before));
-      }
+      if (path === practicePath) return json(await practice.readTurn());
     }
 
     const allow = {
       [wordsPath]: 'GET, POST',
       [actionsPath]: 'POST',
       [practicePath]: 'GET',
-      [weeklyReviewsPath]: 'GET',
     }[path];
     if (!allow) return json({ message: 'Page not found.' }, 404);
     if (request.method !== 'POST' || (path !== wordsPath && path !== actionsPath)) {

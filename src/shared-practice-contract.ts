@@ -1,25 +1,6 @@
 export const practicePath = '/api/practice';
 export const wordsPath = '/api/practice/words';
 export const actionsPath = '/api/practice/actions';
-export const weeklyReviewsPath = '/api/practice/progress/weekly-reviews';
-
-export interface SharedAttempt {
-  id: string;
-  spelling: string;
-  correct: boolean;
-  markedAt: string;
-}
-
-export interface SharedProgressPage<Item> {
-  items: Item[];
-  nextBefore: string | null;
-}
-
-export interface SharedReviewWeek {
-  start: string;
-  correct: number;
-  total: number;
-}
 
 export type SharedWord = {
   spelling: string;
@@ -28,7 +9,8 @@ export type SharedWord = {
 
 export interface SharedWords {
   revision: string;
-  words: SharedWord[];
+  words: (SharedWord & { recall: number | null })[];
+  nextReviewAt: string | null;
 }
 
 export interface SharedTurn {
@@ -44,7 +26,7 @@ export type WordAction = { revision: string } & (
 );
 
 export type PracticeAction = { revision: string } & (
-  | { kind: 'mark'; spelling: string; outcome: 'correct' | 'incorrect'; early?: boolean }
+  | { kind: 'mark'; spelling: string; outcome: 'correct' | 'incorrect' }
   | { kind: 'undo' }
 );
 

@@ -17,24 +17,20 @@
       <nav id="app-navigation" class="view-navigation" aria-label="Main" hidden>
         <button id="nav-words" class="secondary" type="button">Word list</button>
         <button id="nav-practice" class="secondary" type="button">Practice</button>
-        <button id="nav-progress" class="secondary" type="button">Progress</button>
       </nav>
+      <p id="review-status" class="review-status" role="status" hidden>
+        All caught up. Next scheduled review <time></time>.
+      </p>
     </header>
     <main id="app"></main>
 
     <template id="word-list-view">
       <div class="page-heading">
         <h1 tabindex="-1">Word list</h1>
-        <button id="practice-button" class="primary" type="button">Start session</button>
+        <button id="practice-button" class="primary" type="button">Practise</button>
       </div>
 
-      <section id="last-session" class="last-session" aria-labelledby="last-session-title" hidden>
-        <h2 id="last-session-title">Last session</h2>
-        <p id="last-result"></p>
-      </section>
-
       <form class="panel word-form" novalidate>
-        <h2 id="edit-title" hidden>Edit word</h2>
         <label for="spelling">Spelling</label>
         <input id="spelling" name="spelling" required autocomplete="off" autocapitalize="off" autocorrect="off"
           spellcheck="false" aria-describedby="spelling-error" />
@@ -43,36 +39,13 @@
         <label for="prompt-sentence">Prompt sentence <span class="optional">(optional)</span></label>
         <input id="prompt-sentence" name="promptSentence" />
         <button id="save-word" class="secondary" type="submit">Add word</button>
-        <div id="edit-actions" class="word-edit-actions" hidden>
-          <button id="cancel-edit" class="secondary" type="button">Cancel</button>
-          <button id="remove-word" class="secondary remove-word" type="button">Remove word</button>
-        </div>
       </form>
 
       <p id="empty-list" class="muted">Add a word to start practising.</p>
       <ul id="word-list" class="word-list" aria-label="Spellings" hidden></ul>
     </template>
 
-    <template id="progress-view">
-      <div class="page-heading">
-        <h1 tabindex="-1">Progress</h1>
-      </div>
-      <p id="progress-loading" class="muted" role="status" hidden>Loading progress…</p>
-      <section id="weekly-reviews" class="panel progress-panel" aria-labelledby="weekly-reviews-heading" hidden>
-        <h2 id="weekly-reviews-heading">Weekly review accuracy</h2>
-        <ol id="review-weeks" class="progress-list" role="list"></ol>
-        <button id="older-review-weeks" class="secondary" type="button" hidden>Show older weeks</button>
-      </section>
-      <p id="empty-reviews" class="muted" hidden>Practise a review word to see your progress.</p>
-      <section id="session-history-panel" class="panel progress-panel" aria-labelledby="session-history-heading">
-        <h2 id="session-history-heading" tabindex="-1">Session history</h2>
-        <p id="no-completed-sessions" class="muted">No completed sessions yet.</p>
-        <ol id="session-history" class="progress-list" role="list" hidden></ol>
-        <button id="older-sessions" class="secondary" type="button" hidden>Show older sessions</button>
-      </section>
-    </template>
-
-    <template id="session-view">
+    <template id="practice-view">
       <section class="panel practice-card" aria-labelledby="practice-word">
         <p id="practice-stage" class="stage-label"></p>
         <h1 id="practice-word" class="spelling" tabindex="-1"></h1>
@@ -83,11 +56,8 @@
           <button id="correct" class="primary" type="button">Correct</button>
           <button id="incorrect" class="secondary" type="button">Incorrect</button>
         </div>
-        <p id="next-review" class="muted" hidden>Next review <time></time></p>
       </section>
-      <div class="session-actions">
-        <button id="keep-practising" class="primary" type="button" hidden>Keep practising</button>
-        <button id="finish" class="secondary" type="button">Finish session</button>
+      <div class="practice-controls">
         <button id="undo" class="secondary" type="button" hidden>Undo</button>
         <button id="fullscreen" class="secondary" type="button" hidden>Full screen</button>
       </div>

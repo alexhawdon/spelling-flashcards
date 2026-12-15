@@ -18,10 +18,10 @@ Run from the repo root in WSL. The phone uses the Windows Wi-Fi address and port
 
    Use the WSL `eth0` IPv4 for `WSL_IPV4` and the Windows Wi-Fi IPv4 for `WINDOWS_IPV4`. Reuse an existing Spelling Flashcards listener when possible. For a restart, check the listener's command and working directory before stopping it. If another app owns the port, report the conflict and keep its listener running.
 
-2. Run `npm ci` if dependencies are missing. Build with `npm run build -- --emptyOutDir=false` so open tabs can finish loading their current build. After the build succeeds, start the server in a retained terminal session if the app has no listener.
+2. Run `npm ci` if dependencies are missing. Start the shared dev Worker in a retained terminal session if the app has no listener. It builds the frontend and provides a local SQLite database with synthetic sign-in.
 
    ```bash
-   /usr/bin/python3 -m http.server 8081 --bind WSL_IPV4 --directory dist
+   SPELLING_DEV_HOST=WSL_IPV4 SPELLING_DEV_PORT=8081 npm run dev
    ```
 
 3. Verify the Windows route serves the app.

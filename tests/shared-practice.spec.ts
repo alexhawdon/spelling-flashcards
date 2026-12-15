@@ -25,13 +25,15 @@ test.beforeEach(async ({ page, worker }) => {
   await page.goto(worker.url);
 });
 
-test('marks go straight to the next prompt and practice continues after caught up', async ({
+test('practice keeps showing prompts and the header reports when reviews are caught up', async ({
   page,
 }) => {
+  const caughtUp = page.getByRole('status').filter({ hasText: 'All caught up' });
   await addWord(page, 'through', 'Walk through the gate.');
   await addWord(page, 'thought');
   await page.getByRole('button', { name: 'Practice', exact: true }).click();
 
+  await expect(caughtUp).toBeHidden();
   await expect(page.getByRole('heading', { name: 'through' })).toBeVisible();
   await expect(page.getByText('Walk through the gate.')).toBeVisible();
   await page.getByRole('button', { name: 'Show', exact: true }).click();
@@ -40,23 +42,19 @@ test('marks go straight to the next prompt and practice continues after caught u
   await expect(page.getByRole('heading', { name: 'thought' })).toBeVisible();
   await page.getByRole('button', { name: 'Incorrect', exact: true }).click();
 
-  await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
-  const nextReview = page.locator('#next-review time');
-  await expect(nextReview).toBeVisible();
-  const originalDue = await nextReview.getAttribute('datetime');
-  await page.getByRole('button', { name: 'Keep practising' }).click();
+  await expect(caughtUp).toBeVisible();
   await expect(page.getByRole('heading', { name: 'thought' })).toBeVisible();
-  await expect(page.getByText('All caught up · Early review')).toBeVisible();
+  const nextReview = caughtUp.locator('time');
+  const originalDue = await nextReview.getAttribute('datetime');
   await page.getByRole('button', { name: 'Correct', exact: true }).click();
   await expect(nextReview).not.toHaveAttribute('datetime', originalDue!);
   await expect(page.getByRole('heading', { name: /through|thought/ })).toBeVisible();
-  await expect(page.getByText('All caught up · Early review')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Keep practising' })).toBeHidden();
+  await expect(caughtUp).toBeVisible();
 
-  await page.getByRole('button', { name: 'Progress', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Weekly review accuracy' })).toBeVisible();
-  await expect(page.getByText('1 of 1 correct')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Session history' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Word list', exact: true }).click();
+  await expect(caughtUp).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Word list' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Progress' })).toHaveCount(0);
 });
 
 test('another parent can undo the last mark and re-mark the word', async ({
@@ -67,7 +65,7 @@ test('another parent can undo the last mark and re-mark the word', async ({
   await addWord(page, 'through');
   await page.getByRole('button', { name: 'Practice', exact: true }).click();
   await page.getByRole('button', { name: 'Correct', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
+  await expect(page.locator('#review-status')).toBeVisible();
 
   const secondParent = await browser.newContext({
     extraHTTPHeaders: await worker.signIn('second-parent'),
@@ -80,9 +78,7 @@ test('another parent can undo the last mark and re-mark the word', async ({
     await expect(other.getByRole('heading', { name: 'through' })).toBeVisible();
     await expect(other.getByRole('button', { name: 'Undo', exact: true })).toBeHidden();
     await other.getByRole('button', { name: 'Incorrect', exact: true }).click();
-    await expect(other.getByRole('heading', { name: 'All caught up' })).toBeVisible();
-    await other.getByRole('button', { name: 'Progress', exact: true }).click();
-    await expect(other.getByText('Practise a review word to see your progress.')).toBeVisible();
+    await expect(other.locator('#review-status')).toBeVisible();
   } finally {
     await secondParent.close();
   }
@@ -133,6 +129,10 @@ test('the Worker requires a current Access assertion and same-origin writes', as
     expect((await worker.dispatchFetch(url, { headers })).status).toBe(401);
   }
   const valid = await worker.signIn('parent');
+  expect(
+    (await worker.dispatchFetch(worker.url + '/api/maintenance/recovery', { headers: valid }))
+      .status
+  ).toBe(404);
   expect((await worker.dispatchFetch(url, { headers: valid })).status).toBe(200);
   const crossOrigin = await worker.dispatchFetch(worker.url + actionsPath, {
     method: 'POST',

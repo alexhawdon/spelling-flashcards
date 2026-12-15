@@ -76,30 +76,28 @@ test('a lost response refreshes the list after a committed add', async ({ page, 
   await expect(otherPage.getByRole('button', { name: 'Delete through' })).toHaveCount(1);
 });
 
-test('deleting and re-adding a practised spelling starts a fresh card and keeps review history', async ({
+test('the word list shows estimated recall in practice order and re-adding clears the schedule', async ({
   page,
   otherPage,
 }) => {
   await addWord(page, 'through');
+  await addWord(page, 'thought');
   await page.getByRole('button', { name: 'Practice', exact: true }).click();
   await page.getByRole('button', { name: 'Correct', exact: true }).click();
-  const nextReview = page.locator('#next-review time');
-  await expect(nextReview).toBeVisible();
-  const due = await nextReview.getAttribute('datetime');
-  await page.getByRole('button', { name: 'Keep practising' }).click();
-  await page.getByRole('button', { name: 'Correct', exact: true }).click();
-  await expect(nextReview).not.toHaveAttribute('datetime', due!);
+  await expect(page.getByRole('heading', { name: 'thought' })).toBeVisible();
 
   await otherPage.reload();
-  await otherPage.getByRole('button', { name: 'Delete through' }).click();
-  await expect(otherPage.getByText('Add a word to start practising.')).toBeVisible();
+  const words = otherPage.getByRole('list', { name: 'Spellings' });
+  await expect(words.getByRole('strong')).toHaveText(['thought', 'through']);
+  const thought = words.getByRole('listitem').filter({ hasText: 'thought' });
+  const through = words.getByRole('listitem').filter({ hasText: 'through' });
+  await expect(thought.getByText('New word')).toBeVisible();
+  await expect(through.getByText(/Estimated recall \d+%/)).toBeVisible();
+  await through.getByRole('button', { name: 'Delete through' }).click();
+  await expect(through).toHaveCount(0);
   await addWord(otherPage, 'through');
+  await expect(through.getByText('New word')).toBeVisible();
   await otherPage.getByRole('button', { name: 'Practice', exact: true }).click();
-  await expect(otherPage.getByRole('heading', { name: 'through' })).toBeVisible();
-  await expect(otherPage.getByRole('button', { name: 'Undo', exact: true })).toBeHidden();
   await otherPage.getByRole('button', { name: 'Incorrect', exact: true }).click();
-  await expect(otherPage.getByRole('heading', { name: 'All caught up' })).toBeVisible();
-
-  await otherPage.getByRole('button', { name: 'Progress', exact: true }).click();
-  await expect(otherPage.getByText('1 of 1 correct')).toBeVisible();
+  await expect(otherPage.getByRole('heading', { name: 'through' })).toBeVisible();
 });

@@ -1,6 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import type { Card } from 'ts-fsrs';
-import { scheduleReview } from '../src/practice';
+import { estimatedRecall, readCard, scheduleReview } from '../src/practice';
 import type {
   PracticeAction,
   SaveResult,
@@ -9,9 +8,8 @@ import type {
   SharedWords,
   WordAction,
 } from '../src/shared-practice-contract';
-import { initializePracticeSchema } from './practice-schema';
-import { weeklyReviewPage } from './progress';
-import { type AccessBindings, recoverPractice } from './recovery';
+import type { AccessBindings } from './access';
+import { currentPracticeSchema, initializePracticeSchema } from './practice-schema';
 
 type StoredWord = SharedWord & {
   card: string | null;
@@ -25,26 +23,51 @@ interface UndoMark {
   due: string | null;
 }
 
-function readCard(value: string): Card {
-  const card = JSON.parse(value) as Omit<Card, 'due' | 'last_review'> & {
-    due: string;
-    last_review?: string;
-  };
-  return {
-    ...card,
-    due: new Date(card.due),
-    last_review: card.last_review ? new Date(card.last_review) : undefined,
-  };
+interface PracticeBindings extends AccessBindings {
+  WORKER_VERSION?: { id: string };
 }
 
-export class SharedPractice extends DurableObject<AccessBindings> {
-  constructor(ctx: DurableObjectState, env: AccessBindings) {
-    super(ctx, env);
-    initializePracticeSchema(ctx.storage);
+export class SharedPractice extends DurableObject<PracticeBindings> {
+  private ready = false;
+
+  private ensureSchema() {
+    if (this.ready) return;
+    initializePracticeSchema(this.ctx.storage);
+    this.ready = true;
   }
 
-  recover(command: Parameters<typeof recoverPractice>[1]) {
-    return recoverPractice(this.ctx, command);
+  async releaseCheckpoint(versionId: string) {
+    if (this.env.WORKER_VERSION?.id !== versionId) {
+      throw new Error('The Durable Object is still on a different Worker version.');
+    }
+    this.ensureSchema();
+    return {
+      objectId: this.ctx.id.toString(),
+      schema: currentPracticeSchema,
+      capturedAt: new Date().toISOString(),
+      bookmark: await this.ctx.storage.getCurrentBookmark(),
+    };
+  }
+
+  async scheduleReleaseRewind(objectId: string, bookmark: string) {
+    if (objectId !== this.ctx.id.toString() || !/^[a-z0-9-]{12,128}$/i.test(bookmark)) {
+      throw new Error('The release bookmark belongs to a different object or is invalid.');
+    }
+    return this.ctx.storage.onNextSessionRestoreBookmark(bookmark);
+  }
+
+  async restartForReleaseRewind(returnBookmark: string) {
+    if ((await this.ctx.storage.getCurrentBookmark()) < returnBookmark) {
+      this.ctx.abort('Restarting shared practice to apply the release rewind.');
+    }
+  }
+
+  async confirmReleaseRewind(returnBookmark: string) {
+    if ((await this.ctx.storage.getCurrentBookmark()) < returnBookmark) {
+      throw new Error('The release rewind is still pending.');
+    }
+    this.ready = false;
+    this.advanceRevision();
   }
 
   private revision() {
@@ -55,16 +78,29 @@ export class SharedPractice extends DurableObject<AccessBindings> {
     this.ctx.storage.kv.put('revision', crypto.randomUUID());
   }
 
-  private wordList(): SharedWords {
+  private wordList(now = new Date()): SharedWords {
+    const time = now.toISOString();
+    const rows = this.ctx.storage.sql
+      .exec<StoredWord>(
+        `SELECT spelling, promptSentence, card, due FROM words
+         ORDER BY CASE WHEN due <= ? THEN 0 WHEN due IS NULL THEN 1 ELSE 2 END,
+           due, addedAt, spelling`,
+        time
+      )
+      .toArray();
+    const firstDue = rows[0]?.due;
     return {
       revision: this.revision(),
-      words: this.ctx.storage.sql
-        .exec<SharedWord>('SELECT spelling, promptSentence FROM words ORDER BY rowid DESC')
-        .toArray(),
+      words: rows.map(({ spelling, promptSentence, card }) => ({
+        spelling,
+        promptSentence,
+        recall: card ? estimatedRecall(readCard(card), now) : null,
+      })),
+      nextReviewAt: firstDue && firstDue > time ? firstDue : null,
     };
   }
 
-  private turn(now: Date, early = false): SharedTurn {
+  private turn(now: Date): SharedTurn {
     const { kv, sql } = this.ctx.storage;
     const base = { revision: this.revision(), canUndo: kv.get('undoMark') !== undefined };
 
@@ -92,25 +128,23 @@ export class SharedPractice extends DurableObject<AccessBindings> {
       .toArray()[0];
     return {
       ...base,
-      prompt:
-        early && next ? { spelling: next.spelling, promptSentence: next.promptSentence } : null,
+      prompt: next ? { spelling: next.spelling, promptSentence: next.promptSentence } : null,
       nextReviewAt: next?.due ?? null,
     };
   }
 
   readWords() {
+    this.ensureSchema();
     return this.wordList();
   }
 
-  readTurn(early: boolean) {
-    return this.turn(new Date(), early);
-  }
-
-  readWeeklyReviews(timeZone: string, before: string | null) {
-    return weeklyReviewPage(this.ctx.storage.sql, timeZone, before);
+  readTurn() {
+    this.ensureSchema();
+    return this.turn(new Date());
   }
 
   saveWord(action: WordAction): SaveResult<SharedWords> {
+    this.ensureSchema();
     const { kv, sql } = this.ctx.storage;
     return this.ctx.storage.transactionSync(() => {
       if (action.revision !== this.revision()) {
@@ -145,6 +179,7 @@ export class SharedPractice extends DurableObject<AccessBindings> {
   }
 
   saveMark(action: PracticeAction): SaveResult<SharedTurn> {
+    this.ensureSchema();
     const { kv, sql } = this.ctx.storage;
     return this.ctx.storage.transactionSync(() => {
       const now = new Date();
@@ -201,7 +236,7 @@ export class SharedPractice extends DurableObject<AccessBindings> {
         due: word.due,
       });
       this.advanceRevision();
-      return { status: 'saved', view: this.turn(now, action.early) };
+      return { status: 'saved', view: this.turn(now) };
     });
   }
 }

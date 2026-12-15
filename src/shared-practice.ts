@@ -1,14 +1,11 @@
 import {
   type PracticeAction,
   type SaveResult,
-  type SharedProgressPage,
-  type SharedReviewWeek,
   type SharedTurn,
   type SharedWords,
   type WordAction,
   actionsPath,
   practicePath,
-  weeklyReviewsPath,
   wordsPath,
 } from './shared-practice-contract';
 
@@ -39,16 +36,8 @@ export function readSharedWords() {
   return requestPractice<SharedWords>(wordsPath);
 }
 
-export function readSharedTurn(keepPractising = false) {
-  return requestPractice<SharedTurn>(keepPractising ? `${practicePath}?early=1` : practicePath);
-}
-
-export function readSharedWeeklyReviews(before: string | null) {
-  const query = new URLSearchParams({
-    timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
-    ...(before ? { before } : {}),
-  });
-  return requestPractice<SharedProgressPage<SharedReviewWeek>>(`${weeklyReviewsPath}?${query}`);
+export function readSharedTurn() {
+  return requestPractice<SharedTurn>(practicePath);
 }
 
 export function saveSharedWord(action: WordAction) {
