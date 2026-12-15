@@ -102,7 +102,7 @@ test('practice has only reveal and marking controls and rejects old undo request
     (await (
       await worker.dispatchFetch(worker.url + practicePath, { headers })
     ).json()) as SharedTurn
-  ).revision;
+  ).prompt!.revision;
   const response = await worker.dispatchFetch(worker.url + actionsPath, {
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json', Origin: worker.url },
@@ -128,13 +128,14 @@ test('two marks from the same revision result in one save and one conflict', asy
       headers: { ...assertion, 'Content-Type': 'application/json', Origin: worker.url },
       body: JSON.stringify({
         kind: 'mark',
-        revision: turn.revision,
+        revision: turn.prompt!.revision,
         spelling: 'through',
         outcome: 'correct',
       }),
     });
   const results = await Promise.all([mark(first), mark(second)]);
   expect(results.map(({ status }) => status).sort()).toEqual([200, 409]);
+  expect(await worker.database.prepare('SELECT count(*) FROM attempts').first('count(*)')).toBe(1);
   const views = (await Promise.all(
     results.map((result) => result.json())
   )) as SaveResult<SharedTurn>[];
@@ -142,6 +143,23 @@ test('two marks from the same revision result in one save and one conflict', asy
     expect(result).toMatchObject({ view: { prompt: { spelling: 'thought' } } });
     expect(result).not.toHaveProperty('view.words');
   }
+});
+
+test('a failed attempt insert also rolls back the card update', async ({ page, worker }) => {
+  await addWord(page, 'through');
+  await page.getByRole('button', { name: 'Practice', exact: true }).click();
+  await worker.database
+    .prepare(
+      "CREATE TRIGGER fail_history BEFORE INSERT ON attempts BEGIN SELECT RAISE(ABORT,'history unavailable'); END"
+    )
+    .run();
+  await page.getByRole('button', { name: 'Correct', exact: true }).click();
+  await expect(page.getByText('The save could not be confirmed.', { exact: false })).toBeVisible();
+  expect(await worker.database.prepare('SELECT card, due FROM words').first()).toEqual({
+    card: null,
+    due: null,
+  });
+  expect(await worker.database.prepare('SELECT count(*) AS n FROM attempts').first('n')).toBe(0);
 });
 
 test('the Worker requires a current Access assertion and same-origin writes', async ({

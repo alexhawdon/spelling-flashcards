@@ -220,15 +220,14 @@ function workerOutput(t, change = () => {}) {
   const config = {
     name: 'spelling-flashcards-preview',
     compatibilityDate: '2026-11-30',
-    compatibilityFlags: ['enable_ctx_exports'],
     workersDev: false,
     previewUrls: true,
     assets: { runWorkerFirst: ['/api/*'] },
     env: {
+      DB: { type: 'd1', id: '00000000-0000-4000-8000-000000000000' },
       ACCESS_ISSUER: { type: 'text', value: buildTarget.issuer },
       ACCESS_AUDIENCE: { type: 'text', value: buildTarget.audience },
     },
-    exports: { SharedPractice: { type: 'durable-object', storage: 'sqlite' } },
     manifest: { type: 'partial', mainModule: 'index.js', modules: {} },
   };
   change({ root, config, dir, output, worker });
@@ -260,7 +259,7 @@ test('rejects changed routing, bindings and class metadata', async (t) => {
     ({ config }) => (config.workersDev = true),
     ({ config }) => (config.assets.runWorkerFirst = false),
     ({ config }) => (config.domains = ['other.example.com']),
-    ({ config }) => (config.exports.SharedPractice.state = 'deleted'),
+    ({ config }) => (config.env.DB.id = '12345678-abcd-4321-abcd-123456789abc'),
     ({ config }) => (config.env.OTHER = { type: 'kv', id: 'production' }),
   ];
   for (const change of deviations) {
@@ -294,6 +293,7 @@ const previewSettings = {
   ACCESS_AUDIENCE: buildTarget.audience,
   CLOUDFLARE_ACCOUNT_ID: '3'.repeat(32),
   CLOUDFLARE_API_TOKEN: 'preview-scoped-token',
+  CLOUDFLARE_D1_API_TOKEN: 'd1-token',
   GITHUB_REPOSITORY: 'owner/spelling-flashcards',
   HOME: '/example/home',
   XDG_STATE_HOME: '/example/github-state',
@@ -323,6 +323,17 @@ function cloudflareHarness({
     operations,
     lookups,
     async request(url, init) {
+      if (url.includes('/d1/database')) {
+        assert.equal(init.headers.Authorization, 'Bearer d1-token');
+        const db = { name: 'spelling-flashcards-pr-30', uuid: deploymentId };
+        if (url.endsWith('?name=' + db.name)) return Response.json({ success: true, result: [db] });
+        if (init.method === 'DELETE') {
+          assert.ok(url.endsWith('/' + db.uuid));
+          return Response.json({ success: true, result: {} });
+        }
+        assert.ok(url.endsWith('/' + db.uuid + '/query'));
+        return Response.json({ success: true, result: [{ success: true }] });
+      }
       assert.equal(init.headers.Authorization, 'Bearer preview-scoped-token');
       const path = new URL(url).pathname.split('/').slice(-2).join('/');
       lookups.push(path);
@@ -398,6 +409,14 @@ function cloudflareHarness({
           'pr-30',
           '--quiet',
         ]);
+        const config = JSON.parse(
+          readFileSync(
+            join(options.cwd, '.cloudflare/output/v1/workers/default/worker.config.json'),
+            'utf8'
+          )
+        );
+        assert.equal(config.env.DB.id, deploymentId);
+        assert.equal(options.env.CLOUDFLARE_D1_API_TOKEN, undefined);
         assert.equal(options.env.GITHUB_SHA, merge);
         operations.push('upload checked Preview');
         id ??= replacementId;

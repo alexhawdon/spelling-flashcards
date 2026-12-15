@@ -145,7 +145,7 @@ function renderWords(data: SharedWords, draft = '', focus = '#spelling') {
 
   find('form').addEventListener('submit', (event) => {
     event.preventDefault();
-    save({ kind: 'add word', revision: data.revision, spelling: spelling.value });
+    save({ kind: 'add word', spelling: spelling.value });
   });
   spelling.addEventListener('input', () => {
     wordError.textContent = '';
@@ -173,7 +173,7 @@ function renderWords(data: SharedWords, draft = '', focus = '#spelling') {
     remove.textContent = 'Delete';
     remove.setAttribute('aria-label', `Delete ${word.spelling}`);
     remove.addEventListener('click', () =>
-      save({ kind: 'delete word', revision: data.revision, spelling: word.spelling })
+      save({ kind: 'delete word', revision: word.revision, spelling: word.spelling })
     );
     row.append(details, remove);
     list.append(row);
@@ -221,7 +221,7 @@ function renderTurn(turn: SharedTurn, focus = 'h1') {
       find(`#${outcome}`).addEventListener('click', () =>
         save({
           kind: 'mark',
-          revision: turn.revision,
+          revision: prompt.revision,
           spelling: prompt.spelling,
           outcome,
         })

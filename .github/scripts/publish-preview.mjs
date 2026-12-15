@@ -1,8 +1,9 @@
-import { appendFile, readFile } from 'node:fs/promises';
+import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { audiencePattern, issuerPattern, previewWorkerName } from '../../hosting-targets.ts';
 import { closedPreview, githubApi, verifyPreview } from './preview.mjs';
 import { command, gitSha, publisherEnvironment, versionIdPattern } from './release-command.mjs';
+import { d1 } from './release-data.mjs';
 import { validateBuildOutput } from './validate-build.mjs';
 
 const previewIdPattern = /^[0-9a-f]{32}$/;
@@ -87,9 +88,10 @@ export async function retirePreview(number, env, { command: run = command, reque
   const api = cloudflare(cfEnv, request);
   const preview = await getPreview(api, name);
   const { json } = githubApi(env, run);
-  if (!preview || !(await closedPreview(json, number))) return;
-  await retire(name, preview, api, run, cfEnv);
-  return preview.id;
+  if (!(await closedPreview(json, number))) return;
+  if (preview) await retire(name, preview, api, run, cfEnv);
+  await d1(env, request).preview(number, 'delete');
+  return preview?.id;
 }
 
 export async function publishPreview(
@@ -137,6 +139,7 @@ export async function publishPreview(
     return eligible;
   }
 
+  const databases = d1(env, request);
   let previous = await getPreview(api, name);
   if (resetId && previous?.id === resetId) {
     if (!(await current())) return;
@@ -155,23 +158,37 @@ export async function publishPreview(
     );
   }
 
-  await run(
-    'cf',
-    [
-      'previews',
-      'deploy',
-      '--prebuilt',
-      '--mode',
-      mode,
-      '--worker',
-      previewWorkerName,
-      '--preview-name',
-      name,
-      '--quiet',
-    ],
-    { cwd: directory, env: { ...cfEnv, GITHUB_SHA: revision } }
-  ).catch(() => {});
+  if (resetId) await databases.preview(number, 'delete');
+  const databaseId = await databases.preview(number, 'create');
+  await databases.initialize(databaseId);
+  if (!(await current())) return;
 
+  // Only the trusted publisher selects the database, never the PR artifact.
+  const configPath = resolve(directory, '.cloudflare/output/v1/workers/default/worker.config.json');
+  const original = await readFile(configPath, 'utf8');
+  const config = JSON.parse(original);
+  config.env.DB.id = databaseId;
+  await writeFile(configPath, JSON.stringify(config));
+  try {
+    await run(
+      'cf',
+      [
+        'previews',
+        'deploy',
+        '--prebuilt',
+        '--mode',
+        mode,
+        '--worker',
+        previewWorkerName,
+        '--preview-name',
+        name,
+        '--quiet',
+      ],
+      { cwd: directory, env: { ...cfEnv, GITHUB_SHA: revision } }
+    ).catch(() => {});
+  } finally {
+    await writeFile(configPath, original);
+  }
   const deployed = await getPreview(api, name);
   const { sha, ...active } = (await activeDeployment(api, deployed)) ?? {};
   if (sha !== revision || active.previewId === resetId) {

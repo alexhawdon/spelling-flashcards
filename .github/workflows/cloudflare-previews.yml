@@ -112,6 +112,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           ACCESS_ISSUER: ${{ vars.CLOUDFLARE_ACCESS_ISSUER }}
           ACCESS_AUDIENCE: ${{ vars.CLOUDFLARE_PREVIEW_ACCESS_AUDIENCE }}
+          CLOUDFLARE_D1_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
           PREVIEW_OPERATION: ${{ inputs.operation }}
           RESET_PREVIEW_ID: ${{ inputs.reset_preview_id }}
         run: |
@@ -168,7 +169,7 @@ jobs:
         run: |
           : "${CLOUDFLARE_ACCOUNT_ID:?Set the Cloudflare account ID}"
           : "${CLOUDFLARE_API_TOKEN:?Complete the preview bootstrap first}"
-          worker=$(node --input-type=module -e 'import { previewWorkerName } from "./cloudflare.config.ts"; console.log(previewWorkerName)')
+          worker=$(node --input-type=module -e 'import { previewWorkerName } from "./hosting-targets.ts"; console.log(previewWorkerName)')
           # A Worker on the Free plan holds at most 100 Previews.
           response=$(curl --fail-with-body --silent --show-error --retry 3 --max-time 30 \
             --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
@@ -233,6 +234,7 @@ jobs:
       - name: Delete only the named Preview and its deployments
         env:
           GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_D1_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
           CF_SEND_TELEMETRY: 'false'
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

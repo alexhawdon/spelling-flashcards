@@ -1,4 +1,3 @@
-import { DurableObject } from 'cloudflare:workers';
 import { readCard, scheduleReview, wordMastery } from '../src/practice';
 import type {
   PracticeAction,
@@ -8,212 +7,130 @@ import type {
   SharedWords,
   WordAction,
 } from '../src/shared-practice-contract';
-import type { AccessBindings } from './access';
-import { currentPracticeSchema, initializePracticeSchema } from './practice-schema';
 
 type StoredWord = SharedWord & {
   card: string | null;
   due: string | null;
 };
 
-interface PracticeBindings extends AccessBindings {
-  WORKER_VERSION?: { id: string };
+// The banner reports the real due time even when we skip an immediate repeat.
+function orderWords(
+  rows: (SharedWord & { due: string | null })[],
+  last: string | undefined,
+  time: string
+) {
+  const due = rows[0]?.due;
+  if (!due || due <= time) return null;
+  if (rows.length > 1 && rows[0].spelling === last) {
+    [rows[0], rows[1]] = [rows[1], rows[0]];
+  }
+  return due;
 }
 
-export class SharedPractice extends DurableObject<PracticeBindings> {
-  private ready = false;
+export class SharedPractice {
+  constructor(private readonly db: D1Database) {}
 
-  private ensureSchema() {
-    if (this.ready) return;
-    initializePracticeSchema(this.ctx.storage);
-    this.ready = true;
+  private lastAttempt() {
+    return this.db.prepare('SELECT spelling FROM attempts ORDER BY rowid DESC LIMIT 1');
   }
 
-  async releaseCheckpoint(versionId: string) {
-    if (this.env.WORKER_VERSION?.id !== versionId) {
-      throw new Error('The Durable Object is still on a different Worker version.');
-    }
-    this.ensureSchema();
+  async readWords(): Promise<SharedWords> {
+    const time = new Date().toISOString();
+    const [words, last] = await this.db.batch<StoredWord>([
+      this.db
+        .prepare(`SELECT spelling, revision, card, due FROM words
+        ORDER BY CASE WHEN due <= ? THEN 0 WHEN due IS NULL THEN 1 ELSE 2 END,
+        due, addedAt, spelling`)
+        .bind(time),
+      this.lastAttempt(),
+    ]);
+    const nextReviewAt = orderWords(words.results, last.results[0]?.spelling, time);
     return {
-      objectId: this.ctx.id.toString(),
-      schema: currentPracticeSchema,
-      capturedAt: new Date().toISOString(),
-      bookmark: await this.ctx.storage.getCurrentBookmark(),
-    };
-  }
-
-  async scheduleReleaseRewind(objectId: string, bookmark: string) {
-    if (objectId !== this.ctx.id.toString() || !/^[a-z0-9-]{12,128}$/i.test(bookmark)) {
-      throw new Error('The release bookmark belongs to a different object or is invalid.');
-    }
-    return this.ctx.storage.onNextSessionRestoreBookmark(bookmark);
-  }
-
-  async restartForReleaseRewind(returnBookmark: string) {
-    if ((await this.ctx.storage.getCurrentBookmark()) < returnBookmark) {
-      this.ctx.abort('Restarting shared practice to apply the release rewind.');
-    }
-  }
-
-  async confirmReleaseRewind(returnBookmark: string) {
-    if ((await this.ctx.storage.getCurrentBookmark()) < returnBookmark) {
-      throw new Error('The release rewind is still pending.');
-    }
-    this.ready = false;
-    this.advanceRevision();
-  }
-
-  private revision() {
-    return this.ctx.storage.kv.get<string>('revision') ?? 'initial';
-  }
-
-  private advanceRevision() {
-    this.ctx.storage.kv.put('revision', crypto.randomUUID());
-  }
-
-  private avoidImmediateRepeat(words: SharedWord[]) {
-    if (words.length < 2) return;
-    const last = this.ctx.storage.sql
-      .exec<{ spelling: string }>('SELECT spelling FROM attempts ORDER BY rowid DESC LIMIT 1')
-      .toArray()[0];
-    if (words[0].spelling === last?.spelling) {
-      [words[0], words[1]] = [words[1], words[0]];
-    }
-  }
-
-  private wordList(now = new Date()): SharedWords {
-    const time = now.toISOString();
-    const rows = this.ctx.storage.sql
-      .exec<StoredWord>(
-        `SELECT spelling, card, due FROM words
-         ORDER BY CASE WHEN due <= ? THEN 0 WHEN due IS NULL THEN 1 ELSE 2 END,
-           due, addedAt, spelling`,
-        time
-      )
-      .toArray();
-    const firstDue = rows[0]?.due;
-    if (firstDue && firstDue > time) this.avoidImmediateRepeat(rows);
-    return {
-      revision: this.revision(),
-      words: rows.map(({ spelling, card }) => ({
+      nextReviewAt,
+      words: words.results.map(({ spelling, revision, card }) => ({
         spelling,
+        revision,
         mastery: wordMastery(card ? readCard(card) : null),
       })),
-      nextReviewAt: firstDue && firstDue > time ? firstDue : null,
     };
   }
 
-  private turn(now: Date): SharedTurn {
-    const { sql } = this.ctx.storage;
-    const revision = this.revision();
-
-    const time = now.toISOString();
-    const due = sql
-      .exec<SharedWord>(
-        'SELECT spelling FROM words WHERE due <= ? ORDER BY due, addedAt, spelling LIMIT 1',
-        time
-      )
-      .toArray()[0];
-    const ready =
-      due ??
-      sql
-        .exec<SharedWord>(
-          'SELECT spelling FROM words WHERE due IS NULL ORDER BY addedAt, spelling LIMIT 1'
+  async readTurn(): Promise<SharedTurn> {
+    const time = new Date().toISOString();
+    // Each lookup uses the due index and reads at most two candidates.
+    const [due, fresh, future, last] = await this.db.batch<SharedWord & { due: string | null }>([
+      this.db
+        .prepare(
+          'SELECT spelling, revision, due FROM words WHERE due <= ? ORDER BY due, addedAt, spelling LIMIT 1'
         )
-        .toArray()[0];
-    if (ready) return { revision, prompt: ready, nextReviewAt: null };
-
-    const upcoming = sql
-      .exec<SharedWord & { due: string }>(
-        'SELECT spelling, due FROM words WHERE due > ? ORDER BY due, addedAt, spelling LIMIT 2',
-        time
-      )
-      .toArray();
-    const nextReviewAt = upcoming[0]?.due ?? null;
-    this.avoidImmediateRepeat(upcoming);
-    const next = upcoming[0];
+        .bind(time),
+      this.db.prepare(
+        'SELECT spelling, revision, due FROM words WHERE due IS NULL ORDER BY addedAt, spelling LIMIT 1'
+      ),
+      this.db
+        .prepare(
+          'SELECT spelling, revision, due FROM words WHERE due > ? ORDER BY due, addedAt, spelling LIMIT 2'
+        )
+        .bind(time),
+      this.lastAttempt(),
+    ]);
+    const ready = due.results[0] ?? fresh.results[0];
+    if (ready)
+      return { prompt: { spelling: ready.spelling, revision: ready.revision }, nextReviewAt: null };
+    const nextReviewAt = orderWords(future.results, last.results[0]?.spelling, time);
+    const next = future.results[0];
     return {
-      revision,
-      prompt: next ? { spelling: next.spelling } : null,
+      prompt: next ? { spelling: next.spelling, revision: next.revision } : null,
       nextReviewAt,
     };
   }
 
-  readWords() {
-    this.ensureSchema();
-    return this.wordList();
+  async saveWord(action: WordAction): Promise<SaveResult<SharedWords>> {
+    const spelling = action.spelling.trim();
+    if (!spelling) return { status: 'invalid', message: 'Enter a spelling.' };
+    if (action.kind === 'add word') {
+      const inserted = await this.db
+        .prepare(
+          'INSERT INTO words (spelling, revision, addedAt) VALUES (?, ?, ?) ON CONFLICT(spelling) DO NOTHING'
+        )
+        .bind(spelling, crypto.randomUUID(), new Date().toISOString())
+        .run();
+      if (!inserted.meta.changes)
+        return { status: 'invalid', message: 'That spelling is already on your word list.' };
+    } else {
+      const deleted = await this.db
+        .prepare('DELETE FROM words WHERE spelling = ? AND revision = ?')
+        .bind(spelling, action.revision)
+        .run();
+      if (!deleted.meta.changes) return { status: 'conflict', view: await this.readWords() };
+    }
+    return { status: 'saved', view: await this.readWords() };
   }
 
-  readTurn() {
-    this.ensureSchema();
-    return this.turn(new Date());
-  }
+  async saveMark(action: PracticeAction): Promise<SaveResult<SharedTurn>> {
+    const { spelling, revision, outcome } = action;
+    const word = await this.db
+      .prepare('SELECT card FROM words WHERE spelling = ? AND revision = ?')
+      .bind(spelling, revision)
+      .first<{ card: string | null }>();
+    if (!word) return { status: 'conflict', view: await this.readTurn() };
 
-  saveWord(action: WordAction): SaveResult<SharedWords> {
-    this.ensureSchema();
-    const { sql } = this.ctx.storage;
-    return this.ctx.storage.transactionSync(() => {
-      if (action.revision !== this.revision()) {
-        return { status: 'conflict', view: this.wordList() };
-      }
-
-      const spelling = action.spelling.trim();
-      if (action.kind === 'add word') {
-        if (!spelling) return { status: 'invalid', message: 'Enter a spelling.' };
-        const inserted = sql
-          .exec(
-            `INSERT INTO words (spelling, promptSentence, addedAt) VALUES (?, '', ?)
-             ON CONFLICT(spelling) DO NOTHING RETURNING spelling`,
-            spelling,
-            new Date().toISOString()
-          )
-          .toArray();
-        if (!inserted.length) {
-          return { status: 'invalid', message: 'That spelling is already on your word list.' };
-        }
-      } else {
-        const deleted = sql
-          .exec('DELETE FROM words WHERE spelling = ? RETURNING spelling', spelling)
-          .toArray();
-        if (!deleted.length) return { status: 'conflict', view: this.wordList() };
-      }
-      this.advanceRevision();
-      return { status: 'saved', view: this.wordList() };
-    });
-  }
-
-  saveMark(action: PracticeAction): SaveResult<SharedTurn> {
-    this.ensureSchema();
-    const { sql } = this.ctx.storage;
-    return this.ctx.storage.transactionSync(() => {
-      const now = new Date();
-      if (action.revision !== this.revision()) {
-        return { status: 'conflict', view: this.turn(now) };
-      }
-
-      const word = sql
-        .exec<{ card: string | null }>('SELECT card FROM words WHERE spelling = ?', action.spelling)
-        .toArray()[0];
-      if (!word) return { status: 'conflict', view: this.turn(now) };
-
-      const correct = action.outcome === 'correct';
-      const card = scheduleReview(word.card ? readCard(word.card) : null, correct, now);
-      sql.exec(
-        'INSERT INTO attempts (id, spelling, correct, markedAt, review) VALUES (?, ?, ?, ?, ?)',
-        crypto.randomUUID(),
-        action.spelling,
-        Number(correct),
-        now.toISOString(),
-        Number(word.card !== null)
-      );
-      sql.exec(
-        'UPDATE words SET card = ?, due = ? WHERE spelling = ?',
-        JSON.stringify(card),
-        card.due.toISOString(),
-        action.spelling
-      );
-      this.advanceRevision();
-      return { status: 'saved', view: this.turn(now) };
-    });
+    const now = new Date();
+    const correct = outcome === 'correct';
+    const card = scheduleReview(word.card ? readCard(word.card) : null, correct, now);
+    const attemptId = crypto.randomUUID();
+    // The new revision doubles as the attempt ID. A stale update inserts no history.
+    const [updated] = await this.db.batch([
+      this.db
+        .prepare(
+          'UPDATE words SET card = ?, due = ?, revision = ? WHERE spelling = ? AND revision = ?'
+        )
+        .bind(JSON.stringify(card), card.due.toISOString(), attemptId, spelling, revision),
+      this.db
+        .prepare(`INSERT INTO attempts (id, spelling, correct, markedAt, review)
+        SELECT revision, spelling, ?, ?, ? FROM words WHERE spelling = ? AND revision = ?`)
+        .bind(Number(correct), now.toISOString(), Number(word.card !== null), spelling, attemptId),
+    ]);
+    return { status: updated.meta.changes ? 'saved' : 'conflict', view: await this.readTurn() };
   }
 }

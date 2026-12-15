@@ -12,17 +12,14 @@ export async function startSharedWorker(options: { storagePath?: string } = {}) 
   const { manifest, ...worker } = config;
   const issuer = worker.env?.ACCESS_ISSUER;
   const audience = worker.env?.ACCESS_AUDIENCE;
-  const sharedPractice = worker.exports?.SharedPractice;
+  const db = worker.env?.DB;
   if (
     !manifest ||
     !bundleDir ||
     !assetsDir ||
     issuer?.type !== 'text' ||
     audience?.type !== 'text' ||
-    sharedPractice?.type !== 'durable-object' ||
-    !('storage' in sharedPractice) ||
-    sharedPractice.storage !== 'sqlite' ||
-    sharedPractice.container
+    db?.type !== 'd1'
   ) {
     throw new Error('Build the shared preview with npm run build:shared-preview first.');
   }
@@ -39,8 +36,8 @@ export async function startSharedWorker(options: { storagePath?: string } = {}) 
       {
         config: {
           ...worker,
-          env: { ACCESS_ISSUER: issuer, ACCESS_AUDIENCE: audience },
-          exports: { SharedPractice: { ...sharedPractice, container: undefined } },
+          exports: {},
+          env: { ACCESS_ISSUER: issuer, ACCESS_AUDIENCE: audience, DB: db },
           manifest: {
             mainModule: manifest.mainModule,
             modulesRoot: bundleDir,
@@ -76,7 +73,14 @@ export async function startSharedWorker(options: { storagePath?: string } = {}) 
   });
 
   try {
+    await miniflare.ready;
+    const database = await miniflare.getD1Database('DB');
+    const schema = await readFile(new URL('../worker/schema.sql', import.meta.url), 'utf8');
+    for (const statement of schema.split(';')) {
+      if (statement.trim()) await database.prepare(statement).run();
+    }
     return {
+      database,
       url: (await miniflare.ready).origin,
       audience: audience.value,
       dispatchFetch: miniflare.dispatchFetch,

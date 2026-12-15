@@ -43,20 +43,26 @@ test('both parents can see additions and hard deletions, and spelling matches ar
   await expect(page.getByRole('button', { name: 'Edit cafe' })).toHaveCount(0);
 });
 
-test('a stale word save refreshes the list and keeps the add draft', async ({
-  page,
-  otherPage,
-}) => {
+test('independent additions succeed from the same initial list', async ({ page, otherPage }) => {
   await addWord(page, 'through');
-  await otherPage.getByRole('textbox', { name: 'Spelling' }).fill('thought');
-  await otherPage.getByRole('button', { name: 'Add word' }).click();
-  await expect(
-    otherPage.getByText('Practice changed on another device.', { exact: false })
-  ).toBeVisible();
+  await addWord(otherPage, 'thought');
   await expect(otherPage.getByRole('button', { name: 'Delete through' })).toBeVisible();
-  await expect(otherPage.getByRole('textbox', { name: 'Spelling' })).toHaveValue('thought');
-  await otherPage.getByRole('button', { name: 'Add word' }).click();
-  await expect(otherPage.getByRole('button', { name: 'Delete thought' })).toBeVisible();
+});
+
+test('a stale mark cannot affect a deleted and re-added spelling', async ({ page, otherPage }) => {
+  await addWord(page, 'through');
+  await page.getByRole('button', { name: 'Practice', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'through' })).toBeVisible();
+  await otherPage.reload();
+  await otherPage.getByRole('button', { name: 'Delete through' }).click();
+  await expect(otherPage.getByRole('button', { name: 'Delete through' })).toHaveCount(0);
+  await addWord(otherPage, 'through');
+  await page.getByRole('button', { name: 'Incorrect', exact: true }).click();
+  await expect(
+    page.getByText('Practice changed on another device.', { exact: false })
+  ).toBeVisible();
+  await otherPage.reload();
+  await expect(otherPage.getByText('Not started')).toBeVisible();
 });
 
 test('a lost response refreshes the list after a committed add', async ({ page, otherPage }) => {

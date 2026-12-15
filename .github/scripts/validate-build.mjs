@@ -6,6 +6,7 @@ import {
   productionTarget,
   issuerPattern,
   previewWorkerName,
+  previewDatabaseId,
 } from '../../hosting-targets.ts';
 
 function requireOutput(condition, description) {
@@ -90,15 +91,14 @@ export async function validateBuildOutput(directory, target, { isolated = true }
     isDeepStrictEqual(config, {
       name: target.worker,
       compatibilityDate: '2026-11-30',
-      compatibilityFlags: ['enable_ctx_exports'],
       workersDev: !target.preview,
       previewUrls: target.preview,
       assets: { runWorkerFirst: ['/api/*'] },
       env: target.env ?? {
+        DB: { type: 'd1', id: previewDatabaseId },
         ACCESS_ISSUER: { type: 'text', value: target.issuer },
         ACCESS_AUDIENCE: { type: 'text', value: target.audience },
       },
-      exports: target.exports ?? { SharedPractice: { type: 'durable-object', storage: 'sqlite' } },
     }),
     'unexpected Worker target, routing, Access settings, bindings or class exports'
   );

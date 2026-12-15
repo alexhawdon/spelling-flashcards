@@ -9,12 +9,12 @@ import {
   publisherEnvironment,
   versionIdPattern,
 } from './release-command.mjs';
-import { activateReleaseVersion, releaseData } from './release-data.mjs';
+import { activateReleaseVersion, d1 } from './release-data.mjs';
 import { validateBuildOutput } from './validate-build.mjs';
 
 const releaseAsset = 'production.json';
 const releaseTagPattern = /^prod-([0-9a-f]{40})$/;
-const bookmarkWindow = 30 * 24 * 60 * 60 * 1000;
+const bookmarkWindow = 7 * 24 * 60 * 60 * 1000;
 
 function releaseTools(env, run) {
   if (
@@ -72,20 +72,19 @@ function validateRelease(release, tag, sha) {
 
 function validateCheckpoint(data) {
   if (
-    !/^[0-9a-f]{64}$/.test(data?.objectId ?? '') ||
+    !versionIdPattern.test(data?.databaseId ?? '') ||
     !/^[a-z0-9-]{12,128}$/i.test(data?.bookmark ?? '') ||
-    !Number.isSafeInteger(data?.schema) ||
-    data.schema < 1 ||
     !Number.isFinite(Date.parse(data?.capturedAt ?? ''))
   ) {
     throw new Error('Missing or invalid release bookmark metadata.');
   }
-  const { objectId, bookmark, schema, capturedAt } = data;
-  return { objectId, bookmark, schema, capturedAt };
+  const { databaseId, bookmark, capturedAt } = data;
+  return { databaseId, bookmark, capturedAt };
 }
 
-function validateMetadata(data, tag, sha) {
+function validateMetadata(data, tag, sha, databaseId) {
   if (
+    data?.databaseId !== databaseId ||
     data?.tag !== tag ||
     data?.sha !== sha ||
     data?.worker !== productionWorkerName ||
@@ -108,11 +107,11 @@ async function uploadMetadata(release, tag, metadata) {
   }
 }
 
-export async function publish(artifact, env, { run = command, data = releaseData } = {}) {
+export async function publish(artifact, env, { run = command, data = d1(env) } = {}) {
   const target = productionTarget(env);
   const { GITHUB_REPOSITORY: repository, GITHUB_SHA: sha, GITHUB_RUN_ID: runId } = env;
-  if (!gitSha.test(sha ?? '') || !env.CLOUDFLARE_WORKFLOW_API_TOKEN) {
-    throw new Error('Expected the checked commit and Cloudflare Workflow credential.');
+  if (!gitSha.test(sha ?? '') || !env.CLOUDFLARE_D1_API_TOKEN) {
+    throw new Error('Expected the checked commit and D1 credential.');
   }
   const tools = releaseTools(env, run);
   const currentMain = async () => {
@@ -141,7 +140,12 @@ export async function publish(artifact, env, { run = command, data = releaseData
   }
   validateRelease(release, tag, sha);
   if (release.assets.some(({ name }) => name === releaseAsset)) {
-    const metadata = validateMetadata(await tools.readMetadata(tag), tag, sha);
+    const metadata = validateMetadata(
+      await tools.readMetadata(tag),
+      tag,
+      sha,
+      env.CLOUDFLARE_D1_DATABASE_ID
+    );
     if (release.isDraft) {
       if ((await tools.activeVersion()).id !== metadata.versionId) {
         throw new Error('The bookmarked release is no longer the active production version.');
@@ -154,6 +158,8 @@ export async function publish(artifact, env, { run = command, data = releaseData
     throw new Error('The published release is missing its production metadata.');
 
   if (!(await currentMain())) return;
+  const databaseId = target.env.DB.id;
+  await data.initialize(databaseId);
   let active = await tools.activeVersion();
   if (active.sha !== sha) {
     await tools
@@ -177,12 +183,7 @@ export async function publish(artifact, env, { run = command, data = releaseData
     if (active.sha !== sha) throw new Error('Could not confirm the checked production deployment.');
   }
 
-  const captured = validateCheckpoint(
-    await data(env, tag, {
-      operation: 'checkpoint',
-      versionId: active.id,
-    })
-  );
+  const captured = validateCheckpoint(await data.bookmark(databaseId));
   const metadata = { tag, sha, worker: target.worker, versionId: active.id, ...captured };
   await uploadMetadata(tools.release, tag, metadata);
   await tools.release(['edit', tag, '--draft=false']);
@@ -193,7 +194,7 @@ export async function restore(
   tag,
   rewindDatabase,
   env,
-  { run = command, data = releaseData, activate = activateReleaseVersion, now = Date.now } = {}
+  { run = command, data = d1(env), activate = activateReleaseVersion, now = Date.now } = {}
 ) {
   const sha = tag?.match(releaseTagPattern)?.[1];
   if (!sha) throw new Error('Expected a production release tag such as prod-<full Git SHA>.');
@@ -202,7 +203,12 @@ export async function restore(
   validateRelease(release, tag, sha);
   if (release.isDraft) throw new Error('Choose a published production release.');
 
-  const metadata = validateMetadata(await tools.readMetadata(tag), tag, sha);
+  const metadata = validateMetadata(
+    await tools.readMetadata(tag),
+    tag,
+    sha,
+    env.CLOUDFLARE_D1_DATABASE_ID
+  );
   if ((await tools.version(metadata.versionId)).sha !== sha) {
     throw new Error('The selected release does not match the retained Worker version.');
   }
@@ -210,22 +216,12 @@ export async function restore(
   if (rewindDatabase) {
     const capturedAt = Date.parse(metadata.capturedAt);
     if (capturedAt > now() || now() - capturedAt >= bookmarkWindow) {
-      throw new Error('The release bookmark is outside the 30-day recovery window.');
+      throw new Error('The release bookmark is outside the 7-day recovery window.');
     }
-    if (!env.CLOUDFLARE_WORKFLOW_API_TOKEN)
-      throw new Error('Expected the Cloudflare Workflow credential.');
-    const result = await data(env, `rewind-${env.GITHUB_RUN_ID}`, {
-      operation: 'rewind',
-      objectId: metadata.objectId,
-      bookmark: metadata.bookmark,
-    });
-    if (
-      result?.objectId !== metadata.objectId ||
-      result?.bookmark !== metadata.bookmark ||
-      !result.returnBookmark
-    ) {
-      throw new Error('Could not confirm the release rewind.');
-    }
+    if (!env.CLOUDFLARE_D1_API_TOKEN) throw new Error('Expected the D1 credential.');
+    const previous = await data.rewind(metadata.databaseId, metadata.bookmark);
+    if (env.GITHUB_STEP_SUMMARY)
+      await appendFile(env.GITHUB_STEP_SUMMARY, `D1 bookmark before rewind: \`${previous}\`.\n`);
   }
 
   if ((await tools.activeVersion()).id !== metadata.versionId) {

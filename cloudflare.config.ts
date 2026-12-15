@@ -1,5 +1,10 @@
-import { bindings, defineConfig, exports } from 'cf/config';
-import { previewWorkerName, productionTarget, productionWorkerName } from './hosting-targets.ts';
+import { bindings, defineConfig } from 'cf/config';
+import {
+  previewDatabaseId,
+  previewWorkerName,
+  productionTarget,
+  productionWorkerName,
+} from './hosting-targets.ts';
 
 export default defineConfig(({ isPreview, mode }) => {
   const bootstrap = mode === 'bootstrap' || mode === 'bootstrap-preview';
@@ -17,11 +22,10 @@ export default defineConfig(({ isPreview, mode }) => {
   return {
     worker: {
       ...worker,
-      compatibilityFlags: ['enable_ctx_exports'],
-      entrypoint: production ? './worker/production.ts' : './worker/index.ts',
+      entrypoint: './worker/index.ts',
       assets: { runWorkerFirst: ['/api/*'] },
-      exports: target?.exports ?? { SharedPractice: exports.durableObject({ storage: 'sqlite' }) },
       env: target?.env ?? {
+        DB: bindings.d1({ id: previewDatabaseId }),
         ACCESS_ISSUER: bindings.text(
           process.env.ACCESS_ISSUER ?? 'https://spelling-local.cloudflareaccess.com'
         ),

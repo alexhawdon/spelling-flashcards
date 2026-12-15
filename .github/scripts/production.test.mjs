@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { productionTarget } from '../../hosting-targets.ts';
 import { publish, restore } from './production.mjs';
-import { activateReleaseVersion, releaseData } from './release-data.mjs';
+import { activateReleaseVersion, d1 } from './release-data.mjs';
 
 const oldSha = 'a'.repeat(40);
 const sha = 'b'.repeat(40);
@@ -13,9 +13,8 @@ const tag = `prod-${sha}`;
 const versionId = '12345678-abcd-4321-abcd-123456789abc';
 const oldVersionId = '12345678-abcd-4321-abcd-123456789abe';
 const checkpoint = {
-  objectId: 'c'.repeat(64),
+  databaseId: 'abcdefab-abcd-abcd-abcd-abcdefabcdef',
   bookmark: 'checkpoint-bookmark',
-  schema: 4,
   capturedAt: '2026-12-15T07:00:00.000Z',
 };
 const env = {
@@ -24,7 +23,8 @@ const env = {
   PREVIEW_AUDIENCE: 'b'.repeat(64),
   CLOUDFLARE_ACCOUNT_ID: 'f'.repeat(32),
   CLOUDFLARE_API_TOKEN: 'test-deployment-credential',
-  CLOUDFLARE_WORKFLOW_API_TOKEN: 'test-workflow-credential',
+  CLOUDFLARE_D1_API_TOKEN: 'test-d1-credential',
+  CLOUDFLARE_D1_DATABASE_ID: checkpoint.databaseId,
   GITHUB_REPOSITORY: 'alexhawdon/spelling-flashcards',
   GITHUB_SHA: sha,
   GITHUB_RUN_ID: '1872',
@@ -44,12 +44,10 @@ async function artifact(t, change = () => {}) {
   const config = {
     name: target.worker,
     compatibilityDate: '2026-11-30',
-    compatibilityFlags: ['enable_ctx_exports'],
     workersDev: true,
     previewUrls: false,
     assets: { runWorkerFirst: ['/api/*'] },
     env: target.env,
-    exports: target.exports,
     manifest: { type: 'partial', mainModule: 'index.js', modules: {} },
   };
   change(config);
@@ -85,7 +83,7 @@ function harness({
     async run(executable, args, options) {
       if (executable === 'gh') {
         assert.equal(options.env.CLOUDFLARE_API_TOKEN, undefined);
-        assert.equal(options.env.CLOUDFLARE_WORKFLOW_API_TOKEN, undefined);
+        assert.equal(options.env.CLOUDFLARE_D1_API_TOKEN, undefined);
         if (args[0] === 'api') return JSON.stringify({ object: { sha: main } });
         assert.equal(args[2], tag);
         if (args[1] === 'view') {
@@ -114,7 +112,7 @@ function harness({
       }
       assert.equal(executable, 'cf');
       assert.equal(options.env.GH_TOKEN, undefined);
-      assert.equal(options.env.CLOUDFLARE_WORKFLOW_API_TOKEN, undefined);
+      assert.equal(options.env.CLOUDFLARE_D1_API_TOKEN, undefined);
       if (args[1] === 'deployments') {
         return JSON.stringify({
           deployments: [{ versions: [{ version_id: active, percentage: 100 }] }],
@@ -134,23 +132,24 @@ function harness({
       if (loseDeployResponse) throw new Error('Lost Cloudflare acknowledgement');
       return '';
     },
-    async data(_env, instance, operation) {
-      if (operation.operation === 'checkpoint') {
+    data: {
+      async initialize(id) {
+        assert.equal(id, checkpoint.databaseId);
+        calls.push('initialize');
+      },
+      async bookmark(id) {
         calls.push('bookmark');
         assert.equal(active, versionId);
-        assert.equal(instance, tag);
-        assert.equal(operation.versionId, versionId);
+        assert.equal(id, checkpoint.databaseId);
         return checkpoint;
-      }
-      calls.push('rewind');
-      assert.equal(instance, 'rewind-1872');
-      assert.deepEqual(operation, {
-        operation: 'rewind',
-        objectId: checkpoint.objectId,
-        bookmark: checkpoint.bookmark,
-      });
-      if (failRewind) throw new Error('Rewind failed');
-      return { ...operation, returnBookmark: 'pre-rewind-bookmark' };
+      },
+      async rewind(id, bookmark) {
+        calls.push('rewind');
+        assert.equal(id, checkpoint.databaseId);
+        assert.equal(bookmark, checkpoint.bookmark);
+        if (failRewind) throw new Error('Rewind failed');
+        return 'pre-rewind-bookmark';
+      },
     },
     async activate(_env, id) {
       calls.push('activate earlier version');
@@ -166,6 +165,7 @@ test('drafts the release, activates the checked Worker, bookmarks it, and publis
   assert.deepEqual(await publish(site, env, deps), recorded);
   assert.deepEqual(calls, [
     'draft',
+    'initialize',
     'activate checked build',
     'bookmark',
     'save metadata',
@@ -191,54 +191,73 @@ test('a manual restore rewinds the bookmark before activating the target Worker'
   assert.deepEqual(calls, ['rewind', 'activate earlier version']);
 });
 
-test('code-only rollback skips Workflows and can use an expired bookmark', async () => {
+test('code-only rollback skips D1 and can use an expired bookmark', async () => {
   const { calls, deps } = harness({
     metadata: { ...recorded, capturedAt: '2025-12-11T08:00:00Z' },
   });
-  await restore(tag, false, { ...env, CLOUDFLARE_WORKFLOW_API_TOKEN: undefined }, deps);
+  await restore(tag, false, { ...env, CLOUDFLARE_D1_API_TOKEN: undefined }, deps);
   assert.deepEqual(calls, ['activate earlier version']);
 });
 
 test('a failed or expired rewind leaves the Worker deployment alone', async () => {
   const expired = harness({ metadata: { ...recorded, capturedAt: '2025-12-11T08:00:00Z' } });
-  await assert.rejects(restore(tag, true, env, expired.deps), /30-day/);
+  await assert.rejects(restore(tag, true, env, expired.deps), /7-day/);
   assert.deepEqual(expired.calls, []);
   const failed = harness({ metadata: recorded, failRewind: true });
   await assert.rejects(restore(tag, true, env, failed.deps), /Rewind failed/);
   assert.deepEqual(failed.calls, ['rewind']);
 });
 
-test('reuses the Workflow instance if the create response was lost', async () => {
-  const params = { operation: 'checkpoint', versionId };
-  let created = false;
-  let complete = false;
-  let calls = 0;
-  const output = await releaseData(env, tag, params, {
-    async request(url, init) {
-      assert.match(url, /api\.cloudflare\.com.*workflows\/spelling-flashcards-release/);
-      assert.equal(init.headers.Authorization, `Bearer ${env.CLOUDFLARE_WORKFLOW_API_TOKEN}`);
-      if (init.method === 'POST') {
-        assert.deepEqual(JSON.parse(init.body), { instance_id: tag, params });
-        calls++;
-        created = true;
-        throw new Error('Connection lost');
-      }
-      if (!created) return Response.json({ success: false }, { status: 404 });
+test('rejects a release from another D1 database before rewinding', async () => {
+  const { deps, calls } = harness({ metadata: { ...recorded, databaseId: versionId } });
+  await assert.rejects(restore(tag, true, env, deps), /metadata/);
+  assert.deepEqual(calls, []);
+});
+
+test('D1 Time Travel uses the database credential and restores by bookmark', async () => {
+  const db = d1(env, async (url, init) => {
+    assert.equal(init.headers.Authorization, 'Bearer ' + env.CLOUDFLARE_D1_API_TOKEN);
+    const base =
+      'https://api.cloudflare.com/client/v4/accounts/' +
+      env.CLOUDFLARE_ACCOUNT_ID +
+      '/d1/database/' +
+      checkpoint.databaseId +
+      '/time_travel/';
+    if (init.method === 'GET') {
+      assert.equal(url, base + 'bookmark');
+      return Response.json({ success: true, result: { bookmark: checkpoint.bookmark } });
+    }
+    assert.equal(url, base + 'restore?bookmark=' + checkpoint.bookmark);
+    assert.equal(init.method, 'POST');
+    return Response.json({
+      success: true,
+      result: { bookmark: 'new-bookmark', previous_bookmark: 'previous-bookmark' },
+    });
+  });
+  const { bookmark } = await db.bookmark(checkpoint.databaseId);
+  assert.equal(await db.rewind(checkpoint.databaseId, bookmark), 'previous-bookmark');
+});
+
+test('preview provisioning uses an exact database name and never accepts a partial match', async () => {
+  const calls = [];
+  const db = d1(env, async (url, init) => {
+    assert.ok(url.includes('/d1/database'));
+    calls.push(init.method);
+    if (init.method === 'GET')
       return Response.json({
         success: true,
-        result: {
-          status: complete ? 'complete' : 'running',
-          params,
-          output: JSON.stringify(checkpoint),
-        },
+        result: [{ name: 'spelling-flashcards-pr-570', uuid: oldVersionId }],
       });
-    },
-    async wait() {
-      complete = true;
-    },
+    assert.equal(init.method, 'POST');
+    assert.equal(JSON.parse(init.body).name, 'spelling-flashcards-pr-57');
+    return Response.json({
+      success: true,
+      result: { name: 'spelling-flashcards-pr-57', uuid: versionId },
+    });
   });
-  assert.deepEqual(output, checkpoint);
-  assert.equal(calls, 1);
+  assert.equal(await db.preview('57', 'create'), versionId);
+  await db.preview('57', 'delete');
+  assert.deepEqual(calls, ['GET', 'POST', 'GET']);
 });
 
 test('activating an earlier release uses only the scoped deployment credential', async () => {

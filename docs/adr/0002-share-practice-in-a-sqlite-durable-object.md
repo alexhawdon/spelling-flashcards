@@ -1,5 +1,7 @@
 # Share practice in a SQLite-backed Durable Object
 
+[ADR 0005](0005-d1.md) supersedes the storage, concurrency and recovery decisions here.
+
 The practice flow and release recovery decisions in this record are superseded by [ADR 0003](0003-continuous-shared-practice.md).
 
 Both parents need to read and update the same practice across devices. Store the Word list, review schedule, Attempts, and unfinished Session in a Cloudflare Worker’s SQLite-backed `SharedPractice` Durable Object. The Worker uses the same stable object name within each environment. Production and each named Preview have separate namespaces. The two parents sign in separately through the existing Cloudflare Access policy, and the API verifies the assertion for the intended application.

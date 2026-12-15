@@ -3,6 +3,7 @@ export const wordsPath = '/api/practice/words';
 export const actionsPath = '/api/practice/actions';
 
 export type SharedWord = {
+  revision: string;
   spelling: string;
 };
 
@@ -15,28 +16,23 @@ export type Mastery =
   | 'Well established';
 
 export interface SharedWords {
-  revision: string;
   words: (SharedWord & { mastery: Mastery })[];
   nextReviewAt: string | null;
 }
 
 export interface SharedTurn {
-  revision: string;
   prompt: SharedWord | null;
   nextReviewAt: string | null;
 }
 
-export type WordAction = SharedWord & {
-  revision: string;
-  kind: 'add word' | 'delete word';
-};
+export type WordAction =
+  | { kind: 'add word'; spelling: string }
+  | ({ kind: 'delete word' } & SharedWord);
 
-export interface PracticeAction {
+export type PracticeAction = SharedWord & {
   kind: 'mark';
-  revision: string;
-  spelling: string;
   outcome: 'correct' | 'incorrect';
-}
+};
 
 export type SaveResult<View> =
   | { status: 'saved' | 'conflict'; view: View }

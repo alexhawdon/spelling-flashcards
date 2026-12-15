@@ -1,15 +1,11 @@
 import {
   actionsPath,
-  type PracticeAction,
   practicePath,
   type SaveResult,
-  type WordAction,
   wordsPath,
 } from '../src/shared-practice-contract';
 import { type AccessBindings, hasAccess } from './access';
-import type { SharedPractice } from './shared-practice';
-
-export { SharedPractice } from './shared-practice';
+import { SharedPractice } from './shared-practice';
 
 function json(data: unknown, status = 200, headers?: HeadersInit): Response {
   const response = Response.json(data, { status, headers });
@@ -25,38 +21,15 @@ function invalid(message: string) {
   return json({ status: 'invalid', message }, 400);
 }
 
-function wordAction(value: Record<string, unknown>, revision: string): WordAction | undefined {
-  const { kind, spelling } = value;
-  if (typeof spelling === 'string' && (kind === 'add word' || kind === 'delete word')) {
-    return { kind, revision, spelling };
-  }
-}
-
-function practiceAction(
-  value: Record<string, unknown>,
-  revision: string
-): PracticeAction | undefined {
-  const { kind, spelling, outcome } = value;
-  if (
-    kind === 'mark' &&
-    typeof spelling === 'string' &&
-    (outcome === 'correct' || outcome === 'incorrect')
-  ) {
-    return { kind, revision, spelling, outcome };
-  }
-}
-
 export default {
-  async fetch(request: Request, env: AccessBindings, ctx: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, env: AccessBindings & { DB: D1Database }): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
-    const namespace = ctx.exports
-      .SharedPractice as unknown as DurableObjectNamespace<SharedPractice>;
     if (!(await hasAccess(request, env.ACCESS_ISSUER, env.ACCESS_AUDIENCE))) {
       return json({ message: 'Sign in to view shared practice.' }, 401);
     }
 
-    const practice = namespace.getByName('practice');
+    const practice = new SharedPractice(env.DB);
     if (request.method === 'GET') {
       if (path === wordsPath) return json(await practice.readWords());
       if (path === practicePath) return json(await practice.readTurn());
@@ -77,14 +50,22 @@ export default {
 
     const body: unknown = await request.json().catch(() => undefined);
     const value = body as Record<string, unknown> | undefined | null;
-    const revision = value?.revision;
-    if (typeof revision === 'string' && value) {
-      if (path === wordsPath) {
-        const action = wordAction(value, revision);
-        if (action) return write(await practice.saveWord(action));
-      } else {
-        const action = practiceAction(value, revision);
-        if (action) return write(await practice.saveMark(action));
+    const { kind, spelling, revision, outcome } = value ?? {};
+    if (typeof spelling === 'string') {
+      if (path === wordsPath && kind === 'add word') {
+        return write(await practice.saveWord({ kind, spelling }));
+      }
+      if (typeof revision === 'string') {
+        if (path === wordsPath && kind === 'delete word') {
+          return write(await practice.saveWord({ kind, spelling, revision }));
+        }
+        if (
+          path === actionsPath &&
+          kind === 'mark' &&
+          (outcome === 'correct' || outcome === 'incorrect')
+        ) {
+          return write(await practice.saveMark({ kind, spelling, revision, outcome }));
+        }
       }
     }
     return invalid('This practice action could not be saved. Check the values and try again.');
