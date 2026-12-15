@@ -43,7 +43,7 @@ main,
 
 .view-navigation {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.45rem;
 }
 
@@ -55,6 +55,49 @@ main,
   color: #29265f;
   background: #e2e3fb;
   border-color: #4942b4;
+}
+
+.review-status {
+  padding: 0.55rem 0.75rem;
+  border-radius: 0.65rem;
+  background: #e2e3fb;
+  color: #29265f;
+}
+
+p.mastery {
+  width: fit-content;
+  margin-top: 0.35rem;
+  padding: 0.18rem 0.55rem;
+  border-radius: 0.65rem;
+  font-size: 0.8125rem;
+  font-weight: 650;
+  color: #4c5674;
+  background: #eef2fb;
+}
+
+.mastery[data-mastery="Just starting"] {
+  color: #81420b;
+  background: #ffedcf;
+}
+
+.mastery[data-mastery="Developing"] {
+  color: #40388c;
+  background: #eae9ff;
+}
+
+.mastery[data-mastery="Becoming secure"] {
+  color: #194d80;
+  background: #deefff;
+}
+
+.mastery[data-mastery="Secure"] {
+  color: #105953;
+  background: #d8f4f0;
+}
+
+.mastery[data-mastery="Well established"] {
+  color: #fff;
+  background: #216448;
 }
 
 .flashcard-icon {
@@ -70,7 +113,6 @@ main {
 }
 
 h1,
-h2,
 p {
   margin-block: 0;
 }
@@ -82,11 +124,6 @@ h1 {
 }
 
 .page-heading {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.75rem;
   margin-bottom: 1rem;
 }
 
@@ -152,11 +189,6 @@ label {
   font-weight: 650;
 }
 
-.optional {
-  color: #4c5674;
-  font-weight: 400;
-}
-
 input {
   width: 100%;
   padding-inline: 0.7rem;
@@ -164,23 +196,8 @@ input {
   background: #fff;
 }
 
-.word-form label[for="prompt-sentence"],
 .word-form button[type="submit"] {
   margin-top: 0.5rem;
-}
-
-.word-form h2 {
-  overflow-wrap: anywhere;
-}
-
-.word-edit-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.45rem;
-}
-
-.word-edit-actions button {
-  flex: 1;
 }
 
 .remove-word {
@@ -207,10 +224,6 @@ input {
   margin-top: 1rem;
 }
 
-#retry-save {
-  margin-top: 0.5rem;
-}
-
 .word-list {
   margin-block: 1rem 0;
   padding: 0;
@@ -231,77 +244,11 @@ input {
   min-width: 0;
 }
 
-.recent-word-label {
-  display: inline-block;
-  margin-inline-start: 0.2rem;
-  padding: 0.15rem 0.55rem;
-  border-radius: 1rem;
-  color: #393391;
-  background: #e2e3fb;
-  font-size: 0.8125rem;
-  font-weight: 650;
-}
-
 .spelling {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.last-session {
-  margin-bottom: 1rem;
-  padding: 0.85rem 1rem;
-  background: #e2e3fb;
-  border-radius: 0.75rem;
-}
-
-.last-session h2 {
-  font-size: 1rem;
-}
-
-.progress-panel h2 {
-  font-size: 1.125rem;
-}
-
-.progress-panel + .progress-panel {
-  margin-top: 1rem;
-}
-
-.progress-panel > p {
-  margin-top: 0.55rem;
-}
-
-.progress-list {
-  margin: 0.6rem 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.progress-list li {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 0.3rem 0.75rem;
-  padding-block: 0.7rem;
-  border-top: 1px solid #d2d9ea;
-}
-
-.progress-list li:last-child {
-  padding-bottom: 0;
-}
-
-.week-ongoing {
-  color: #4c5674;
-  font-size: 0.875rem;
-}
-
-.review-accuracy {
-  color: #393391;
-  font-size: 1.125rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.last-session p,
 .practice-detail {
   font-size: 1.125rem;
 }
@@ -349,32 +296,14 @@ input {
   outline-offset: -0.4rem;
 }
 
-.reveal-screen .error:not(:empty) {
-  padding: 0 1rem 1rem;
-  text-align: center;
-}
-
-.practice-detail {
-  overflow-wrap: anywhere;
-}
-
-.practice-actions,
-.session-actions {
+.practice-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.65rem;
 }
 
-.session-actions {
-  margin-top: 1rem;
-}
-
-.practice-actions button,
-.session-actions button {
-  flex: 1;
-}
-
 .practice-actions button {
+  flex: 1;
   padding-inline: 0.6rem;
 }
 
@@ -390,9 +319,5 @@ input {
   .practice-card {
     gap: 0.5rem;
     padding-block: 0.75rem;
-  }
-
-  .session-actions {
-    margin-top: 0.5rem;
   }
 }

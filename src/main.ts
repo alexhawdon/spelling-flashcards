@@ -1,51 +1,44 @@
 import {
-  activeWords,
-  addWord,
-  advanceSession,
-  editWord,
-  findWord,
-  finishSession,
-  isRecentWord,
-  markAttempt,
-  nextScheduledReview,
-  removeWord,
-  resumeSession,
-  setPromptStep,
-  startSession,
-  undoAttempt,
-  type Practice,
-  type SessionStartView,
-} from './practice';
-import { weeklyReviewAccuracy } from './progress';
-import { openPracticeDatabase, PracticeChangedError, readPractice, savePractice } from './storage';
+  PracticeForbidden,
+  SignInRequired,
+  readSharedTurn,
+  readSharedWords,
+  saveSharedMark,
+  saveSharedWord,
+} from './shared-practice';
+import type {
+  PracticeAction,
+  SharedTurn,
+  SharedWord,
+  SharedWords,
+  WordAction,
+} from './shared-practice-contract';
 import './style.css';
 
-const app = find<HTMLElement>('#app', document);
-const header = find<HTMLElement>('.site-header', document);
-const navigation = find<HTMLElement>('#app-navigation', header);
-const historyDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium' });
-const reviewDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+const app = document.querySelector<HTMLElement>('#app')!;
+const header = document.querySelector<HTMLElement>('.site-header')!;
+const navigation = header.querySelector<HTMLElement>('#app-navigation')!;
+const relativeReviewTime = new Intl.RelativeTimeFormat('en-GB');
+const minuteMs = 60_000;
+const reviewUnits = [
+  ['year', 365 * 24 * 60],
+  ['month', 30 * 24 * 60],
+  ['week', 7 * 24 * 60],
+  ['day', 24 * 60],
+  ['hour', 60],
+  ['minute', 1],
+] as const;
 
-type View = SessionStartView | 'session';
-
-interface SaveOptions {
-  viewAfterSave?: View;
-  focus?: string;
-  retryAction?: 'correct' | 'incorrect' | 'undo';
-}
-
-const viewButtons: Record<View, HTMLButtonElement> = {
-  'word list': find('#nav-words', navigation),
-  session: find('#nav-practice', navigation),
-  progress: find('#nav-progress', navigation),
+const navigationButtons = {
+  words: navigation.querySelector<HTMLButtonElement>('#nav-words')!,
+  practice: navigation.querySelector<HTMLButtonElement>('#nav-practice')!,
 };
 
-let database: IDBDatabase;
-let saved: Awaited<ReturnType<typeof readPractice>>;
-let view: View = 'word list';
-let saving = false;
+let view: keyof typeof navigationButtons = 'words';
+let busy = false;
+let reviewTimer: ReturnType<typeof setTimeout> | undefined;
 
-function find<T extends Element>(selector: string, root: ParentNode = app): T {
+function find<T extends HTMLElement = HTMLElement>(selector: string, root: ParentNode = app) {
   const element = root.querySelector<T>(selector);
   if (!element) throw new Error(`Missing element ${selector}`);
   return element;
@@ -55,420 +48,237 @@ function showError(message: string) {
   find('#save-error').textContent = message;
 }
 
-function showRetry(existing: HTMLButtonElement | null, retry: () => void) {
-  const button = existing ?? document.createElement('button');
-  if (!existing) {
-    button.id = 'retry-save';
-    button.type = 'button';
-    button.className = 'secondary';
-    button.textContent = 'Retry';
-    find('#save-error').after(button);
-  }
-  button.onclick = () => {
-    if (button.isConnected) retry();
-  };
-  button.disabled = false;
-  button.focus();
+function errorMessage(error: unknown, fallback: string) {
+  if (error instanceof SignInRequired) return 'Sign in again to use shared practice.';
+  if (error instanceof PracticeForbidden) return 'Access to shared practice was denied.';
+  return fallback;
 }
 
-function syncFullscreen() {
-  const isFullscreen = document.fullscreenElement === document.documentElement;
-  if (isFullscreen && view !== 'session') {
-    void document.exitFullscreen().catch(() => showError('Could not exit full screen.'));
-  }
-
-  const button = app.querySelector('#fullscreen');
-  if (button) button.textContent = isFullscreen ? 'Exit full screen' : 'Full screen';
-}
-
-async function toggleFullscreen() {
-  try {
-    if (document.fullscreenElement === document.documentElement) await document.exitFullscreen();
-    else await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
-  } catch {
-    showError('Could not change full screen mode.');
-  }
-}
-
-async function saveAndRender(next: Practice, options: SaveOptions = {}) {
-  if (saving || next === saved.practice) return;
-
-  const { viewAfterSave = view, focus = 'h1', retryAction } = options;
-  const revision = saved.revision;
-  const retryButton = app.querySelector<HTMLButtonElement>('#retry-save');
-  if (retryButton) retryButton.disabled = true;
-  saving = true;
-  try {
-    saved = await savePractice(database, revision, next);
-  } catch (error) {
-    const changedInAnotherTab = error instanceof PracticeChangedError;
-    if (retryAction && !changedInAnotherTab) {
-      showError(
-        retryAction === 'undo'
-          ? 'Undo could not be saved.'
-          : `The ${retryAction} mark could not be saved.`
-      );
-      showRetry(retryButton, () => {
-        if (saving || saved.revision !== revision) return;
-        const now = new Date();
-        const pending =
-          retryAction === 'undo' ? resumeSession(next, now) : advanceSession(next, now);
-        void saveAndRender(pending, options);
-      });
-    } else {
-      showError(
-        changedInAnotherTab
-          ? 'Practice changed in another tab. Reload this page to continue.'
-          : 'Your changes could not be saved. Try again.'
-      );
-      retryButton?.remove();
-    }
-    return;
-  } finally {
-    saving = false;
-  }
-
-  view = viewAfterSave;
-  render(focus);
-}
-
-function openSession() {
-  if (saving || view === 'session') return;
-  const { practice } = saved;
-  const now = new Date();
-  const next = practice.session ? resumeSession(practice, now) : startSession(practice, now, view);
-  if (!next.session) return;
-
-  if (next === practice) {
-    view = 'session';
-    render('h1');
-  } else {
-    void saveAndRender(next, { viewAfterSave: 'session' });
-  }
-}
-
-function openParentView(destination: SessionStartView) {
-  if (saving || view === destination) return;
-  view = destination;
-  render('h1');
-}
-
-function resultText(correct: number, total: number) {
-  return `${correct} of ${total} correct`;
-}
-
-function attemptResultText(attempts: { correct: boolean }[]) {
-  const correctCount = attempts.filter((attempt) => attempt.correct).length;
-  return resultText(correctCount, attempts.length);
-}
-
-function renderWordList(practice: Practice, canPractice: boolean) {
-  const words = activeWords(practice).reverse();
-  const practiceButton = find<HTMLButtonElement>('#practice-button');
-  practiceButton.textContent = practice.session ? 'Resume session' : 'Start session';
-  practiceButton.disabled = !canPractice;
-  practiceButton.addEventListener('click', openSession);
-
-  const spelling = find<HTMLInputElement>('#spelling');
-  const spellingError = find('#spelling-error');
-  const promptSentence = find<HTMLInputElement>('#prompt-sentence');
-  const editTitle = find<HTMLElement>('#edit-title');
-  const saveWord = find<HTMLButtonElement>('#save-word');
-  const editActions = find<HTMLElement>('#edit-actions');
-  let editing: { spelling: string; button: HTMLButtonElement } | undefined;
-  let draft: { spelling: string; promptSentence: string };
-
-  const clearSpellingError = () => {
-    spellingError.textContent = '';
-    spelling.removeAttribute('aria-invalid');
-  };
-
-  find('form').addEventListener('submit', (event) => {
-    event.preventDefault();
-    if (saving) return;
-    try {
-      const now = new Date();
-      const next = editing
-        ? editWord(practice, editing.spelling, spelling.value, promptSentence.value, now)
-        : addWord(practice, spelling.value, promptSentence.value, now);
-      void saveAndRender(next, { viewAfterSave: 'word list', focus: '#spelling' });
-    } catch (error) {
-      spellingError.textContent = (error as Error).message;
-      spelling.setAttribute('aria-invalid', 'true');
-      spelling.focus();
-    }
-  });
-  spelling.addEventListener('input', clearSpellingError);
-  find('#cancel-edit').addEventListener('click', () => {
-    if (saving || !editing) return;
-    const { button } = editing;
-    editing = undefined;
-    spelling.value = draft.spelling;
-    promptSentence.value = draft.promptSentence;
-    editTitle.hidden = editActions.hidden = true;
-    saveWord.textContent = 'Add word';
-    clearSpellingError();
-    button.focus();
-  });
-  find('#remove-word').addEventListener('click', () => {
-    if (editing)
-      void saveAndRender(removeWord(practice, editing.spelling), {
-        viewAfterSave: 'word list',
-        focus: '#spelling',
-      });
-  });
-
-  const lastSession = practice.completedSessions.at(-1);
-  if (lastSession) {
-    find<HTMLElement>('#last-session').hidden = false;
-    find('#last-result').textContent = attemptResultText(lastSession.attempts);
-  }
-
-  if (words.length) {
-    const now = new Date();
-    find<HTMLElement>('#empty-list').hidden = true;
-    const list = find<HTMLUListElement>('#word-list');
-    list.hidden = false;
-    for (const word of words) {
-      const item = document.createElement('li');
-      const details = document.createElement('div');
-      const text = document.createElement('strong');
-      text.className = 'spelling';
-      text.textContent = word.spelling;
-      details.append(text);
-      if (isRecentWord(word, now)) {
-        const label = document.createElement('span');
-        label.className = 'recent-word-label';
-        label.textContent = 'Last 7 days';
-        details.append(' ', label);
-      }
-      if (word.promptSentence) {
-        const clue = document.createElement('p');
-        clue.className = 'muted';
-        clue.textContent = word.promptSentence;
-        details.append(clue);
-      }
-      const edit = document.createElement('button');
-      edit.type = 'button';
-      edit.className = 'secondary';
-      edit.textContent = 'Edit';
-      edit.setAttribute('aria-label', `Edit ${word.spelling}`);
-      edit.addEventListener('click', () => {
-        if (saving) return;
-        if (!editing) draft = { spelling: spelling.value, promptSentence: promptSentence.value };
-        editing = { spelling: word.spelling, button: edit };
-        spelling.value = word.spelling;
-        promptSentence.value = word.promptSentence;
-        editTitle.textContent = `Edit ${word.spelling}`;
-        editTitle.hidden = editActions.hidden = false;
-        saveWord.textContent = 'Save changes';
-        clearSpellingError();
-        spelling.focus();
-      });
-      item.append(details, edit);
-      list.append(item);
-    }
-  }
-}
-
-function createHistoryDate(value: Date, prefix = '') {
-  const date = document.createElement('time');
-  date.dateTime = value.toISOString();
-  date.textContent = prefix + historyDate.format(value);
-  return date;
-}
-
-function renderWeeklyReviews(practice: Practice) {
-  const weeks = weeklyReviewAccuracy(practice, new Date());
-  if (weeks.length < 2) return;
-
-  find<HTMLElement>('#weekly-reviews').hidden = false;
-  const list = find<HTMLOListElement>('#review-weeks');
-  for (const { start, correct, total, isCurrentWeek } of weeks) {
-    const row = document.createElement('li');
-    const details = document.createElement('div');
-    details.append(createHistoryDate(start, 'Week of '));
-    if (isCurrentWeek) {
-      const ongoing = document.createElement('span');
-      ongoing.className = 'week-ongoing';
-      ongoing.textContent = 'so far';
-      details.append(' ', ongoing);
-    }
-    const counts = document.createElement('p');
-    counts.className = 'muted';
-    counts.textContent = resultText(correct, total);
-    details.append(counts);
-
-    const accuracy = document.createElement('strong');
-    accuracy.className = 'review-accuracy';
-    accuracy.textContent = `${Math.round((100 * correct) / total)}%`;
-    row.append(details, accuracy);
-    list.append(row);
-  }
-}
-
-function renderProgress(practice: Practice) {
-  renderWeeklyReviews(practice);
-  const sessions = [...practice.completedSessions]
-    .reverse()
-    .sort((first, second) => second.startedAt.getTime() - first.startedAt.getTime());
-  if (!sessions.length) return;
-
-  const history = find<HTMLOListElement>('#session-history');
-  history.hidden = false;
-  find<HTMLElement>('#no-completed-sessions').hidden = true;
-  for (const { startedAt, attempts } of sessions) {
-    const row = document.createElement('li');
-    const result = document.createElement('strong');
-    result.textContent = attemptResultText(attempts);
-    row.append(createHistoryDate(startedAt), result);
-    history.append(row);
-  }
-}
-
-function renderSession(practice: Practice, session: NonNullable<Practice['session']>) {
-  find('#finish').addEventListener('click', () => {
-    const destination = session.startedFrom ?? 'word list';
-    const focus =
-      destination === 'progress' && session.attempts.length ? '#session-history-heading' : 'h1';
-    void saveAndRender(finishSession(practice), { viewAfterSave: destination, focus });
-  });
-
-  const fullscreen = find<HTMLButtonElement>('#fullscreen');
-  if (
-    document.fullscreenEnabled &&
-    typeof document.documentElement.requestFullscreen === 'function'
-  ) {
-    fullscreen.hidden = false;
-    fullscreen.addEventListener('click', toggleFullscreen);
-  }
-
-  const undo = find<HTMLButtonElement>('#undo');
-  if (session.undo) {
-    undo.hidden = false;
-    undo.addEventListener(
-      'click',
-      () => void saveAndRender(undoAttempt(practice, new Date()), { retryAction: 'undo' })
-    );
-  }
-
-  const heading = find<HTMLElement>('#practice-word');
-  const stage = find<HTMLElement>('#practice-stage');
-  const detail = find<HTMLElement>('#practice-detail');
-  if (session.step.name === 'caught up') {
-    stage.textContent = 'Practice';
-    heading.textContent = 'All caught up';
-    if (session.attempts.length) {
-      detail.textContent = attemptResultText(session.attempts);
-      detail.hidden = false;
-    }
-    const due = nextScheduledReview(practice, new Date());
-    if (due) {
-      const time = find<HTMLTimeElement>('#next-review time');
-      time.dateTime = due.toISOString();
-      time.textContent = reviewDate.format(due);
-      find<HTMLElement>('#next-review').hidden = false;
-    }
-    return;
-  }
-
-  const { spelling } = session.step;
-  heading.textContent = spelling;
-  stage.textContent = 'Read aloud';
-  const word = findWord(practice, spelling);
-  if (word?.promptSentence) {
-    detail.textContent = word.promptSentence;
-    detail.hidden = false;
-  }
-  find<HTMLElement>('#practice-actions').hidden = false;
-  find('#reveal').addEventListener(
-    'click',
-    () => void saveAndRender(setPromptStep(practice, 'reveal'))
-  );
-  for (const outcome of ['correct', 'incorrect'] as const) {
-    find(`#${outcome}`).addEventListener(
-      'click',
-      () =>
-        void saveAndRender(markAttempt(practice, outcome, new Date()), {
-          retryAction: outcome,
-        })
+function showReviewStatus(nextReviewAt: string | null) {
+  clearTimeout(reviewTimer);
+  const status = find('#review-status', header);
+  const remaining = nextReviewAt ? Date.parse(nextReviewAt) - Date.now() : 0;
+  status.hidden = remaining <= 0;
+  if (nextReviewAt && remaining > 0) {
+    const time = find<HTMLTimeElement>('time', status);
+    time.dateTime = nextReviewAt;
+    const minutes = Math.ceil(remaining / minuteMs);
+    const [unit, minutesPerUnit] = reviewUnits.find(([, size]) => minutes >= size) ?? ['minute', 1];
+    time.textContent = relativeReviewTime.format(Math.round(minutes / minutesPerUnit), unit);
+    reviewTimer = setTimeout(
+      () => showReviewStatus(nextReviewAt),
+      remaining % minuteMs || minuteMs
     );
   }
 }
 
-function renderReveal(practice: Practice, spelling: string) {
-  const button = find<HTMLButtonElement>('#return-to-prompt');
-  button.textContent = spelling;
-  const returnToPrompt = () =>
-    void saveAndRender(setPromptStep(practice, 'prompt'), {
-      viewAfterSave: 'session',
-      focus: '#reveal',
-    });
-  button.addEventListener('click', returnToPrompt);
-  button.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') returnToPrompt();
-  });
-  button.focus({ preventScroll: true });
-}
-
-function mountView(templateId: string) {
+function mount(templateId: string) {
   const template = find<HTMLTemplateElement>(templateId, document);
   const error = document.createElement('p');
   error.id = 'save-error';
   error.className = 'error';
   error.setAttribute('role', 'alert');
+  app.classList.remove('reveal-screen');
+  header.hidden = false;
+  for (const [name, button] of Object.entries(navigationButtons)) {
+    if (name === view) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
   app.replaceChildren(template.content.cloneNode(true), error);
 }
 
-function render(focus?: string) {
-  const { practice } = saved;
-  const session = view === 'session' ? practice.session : null;
-  const reveal = session?.step.name === 'reveal' ? session.step : null;
-  const canPractice = Boolean(practice.session) || activeWords(practice).length > 0;
-  header.hidden = Boolean(reveal);
-  navigation.hidden = false;
-  viewButtons.session.disabled = !canPractice;
-  for (const [destination, button] of Object.entries(viewButtons)) {
-    if (view === destination) button.setAttribute('aria-current', 'page');
-    else button.removeAttribute('aria-current');
-  }
-  app.classList.toggle('reveal-screen', Boolean(reveal));
-
-  if (reveal) {
-    mountView('#reveal-view');
-    renderReveal(practice, reveal.spelling);
-    return;
-  }
-  if (session) {
-    mountView('#session-view');
-    renderSession(practice, session);
-  } else if (view === 'progress') {
-    mountView('#progress-view');
-    renderProgress(practice);
-  } else {
-    mountView('#word-list-view');
-    renderWordList(practice, canPractice);
-  }
-  syncFullscreen();
-  if (focus) find<HTMLElement>(focus).focus();
-}
-
-async function start() {
+async function run(task: () => Promise<void>) {
+  if (busy) return;
+  busy = true;
+  const controls = Array.from(
+    app.querySelectorAll<HTMLInputElement | HTMLButtonElement>('button, input')
+  ).filter((element) => !element.disabled);
+  for (const element of controls) element.disabled = true;
   try {
-    database = await openPracticeDatabase();
-    saved = await readPractice(database);
-    render();
-  } catch {
-    const message = document.createElement('p');
-    message.setAttribute('role', 'alert');
-    message.textContent =
-      'Practice could not be loaded. Check that browser storage is available and reload the page.';
-    app.replaceChildren(message);
+    await task();
+  } finally {
+    busy = false;
+    for (const element of controls) element.disabled = false;
   }
 }
 
-document.addEventListener('fullscreenchange', syncFullscreen);
-viewButtons['word list'].addEventListener('click', () => openParentView('word list'));
-viewButtons.session.addEventListener('click', openSession);
-viewButtons.progress.addEventListener('click', () => openParentView('progress'));
-void start();
+async function refreshAfterSaveError(error: unknown, draft = '') {
+  const message = 'The save could not be confirmed.';
+  try {
+    if (view === 'words') {
+      renderWords(await readSharedWords(), draft);
+      showError(`${message} Review the word list before trying again.`);
+    } else {
+      renderTurn(await readSharedTurn());
+      showError(`${message} The latest practice is shown.`);
+    }
+  } catch {
+    showError(errorMessage(error, `${message} Reopen this screen to check what was saved.`));
+  }
+}
+
+function renderWords(data: SharedWords, draft = '', focus = '#spelling') {
+  mount('#word-list-view');
+  showReviewStatus(data.nextReviewAt);
+
+  const spelling = find<HTMLInputElement>('#spelling');
+  const wordError = find('#spelling-error');
+  spelling.value = draft;
+  const save = (action: WordAction) =>
+    void run(async () => {
+      showError('');
+      const draft = spelling.value;
+      try {
+        const result = await saveSharedWord(action);
+        if (result.status === 'invalid') {
+          wordError.textContent = result.message;
+          spelling.setAttribute('aria-invalid', 'true');
+          spelling.disabled = false;
+          spelling.focus();
+          return;
+        }
+        const keepDraft = result.status === 'conflict' || action.kind === 'delete word';
+        renderWords(result.view, keepDraft ? draft : undefined);
+        if (result.status === 'conflict') {
+          showError(
+            'Practice changed on another device. Review the word list before trying again.'
+          );
+        }
+      } catch (error) {
+        await refreshAfterSaveError(error, draft);
+      }
+    });
+
+  find('form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    save({ kind: 'add word', spelling: spelling.value });
+  });
+  spelling.addEventListener('input', () => {
+    wordError.textContent = '';
+    spelling.removeAttribute('aria-invalid');
+  });
+
+  const list = find('#word-list');
+  list.hidden = data.words.length === 0;
+  find('#empty-list').hidden = data.words.length > 0;
+  for (const word of data.words) {
+    const row = document.createElement('li');
+    const details = document.createElement('div');
+    const name = document.createElement('strong');
+    name.className = 'spelling';
+    name.textContent = word.spelling;
+    details.append(name);
+    const mastery = document.createElement('p');
+    mastery.className = 'mastery';
+    mastery.dataset.mastery = word.mastery;
+    mastery.textContent = word.mastery;
+    details.append(mastery);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'secondary remove-word';
+    remove.textContent = 'Delete';
+    remove.setAttribute('aria-label', `Delete ${word.spelling}`);
+    remove.addEventListener('click', () =>
+      save({ kind: 'delete word', revision: word.revision, spelling: word.spelling })
+    );
+    row.append(details, remove);
+    list.append(row);
+  }
+  find(focus).focus();
+}
+
+function renderTurn(turn: SharedTurn, focus = 'h1') {
+  mount('#practice-view');
+  showReviewStatus(turn.nextReviewAt);
+  const heading = find('#practice-word');
+  const stage = find('#practice-stage');
+  const { prompt } = turn;
+  heading.textContent = prompt?.spelling ?? 'No words yet';
+  stage.textContent = prompt ? 'Read aloud' : 'Practice';
+
+  const save = (action: PracticeAction) =>
+    void run(async () => {
+      showError('');
+      try {
+        const result = await saveSharedMark(action);
+        if (result.status === 'invalid') {
+          showError(result.message);
+          return;
+        }
+        renderTurn(result.view);
+        if (result.status === 'conflict') {
+          showError('Practice changed on another device. The latest prompt is shown.');
+        }
+      } catch (error) {
+        await refreshAfterSaveError(error);
+      }
+    });
+
+  if (prompt) {
+    find('#practice-actions').hidden = false;
+    find('#reveal').addEventListener('click', () => renderReveal(turn, prompt));
+    for (const outcome of ['correct', 'incorrect'] as const) {
+      find(`#${outcome}`).addEventListener('click', () =>
+        save({
+          kind: 'mark',
+          revision: prompt.revision,
+          spelling: prompt.spelling,
+          outcome,
+        })
+      );
+    }
+  } else {
+    const detail = find('#practice-detail');
+    detail.textContent = 'Add a word to start practising.';
+    detail.hidden = false;
+  }
+
+  find(focus).focus();
+}
+
+function renderReveal(turn: SharedTurn, prompt: SharedWord) {
+  mount('#reveal-view');
+  app.classList.add('reveal-screen');
+  header.hidden = true;
+  const button = find<HTMLButtonElement>('#return-to-prompt');
+  button.textContent = prompt.spelling;
+  const back = () => renderTurn(turn, '#reveal');
+  button.addEventListener('click', back);
+  button.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') back();
+  });
+  button.focus({ preventScroll: true });
+}
+
+async function loadTurn() {
+  try {
+    renderTurn(await readSharedTurn());
+  } catch (error) {
+    showError(errorMessage(error, 'Practice could not be loaded. Try opening it again.'));
+  }
+}
+
+function open(destination: keyof typeof navigationButtons) {
+  void run(async () => {
+    view = destination;
+    showReviewStatus(null);
+    if (view === 'practice') {
+      mount('#practice-view');
+      find('#practice-word').textContent = 'Loading practice…';
+      return loadTurn();
+    }
+
+    mount('#word-list-view');
+    find('#empty-list').hidden = true;
+    find('form').hidden = true;
+    try {
+      renderWords(await readSharedWords(), undefined, 'h1');
+    } catch (error) {
+      showError(errorMessage(error, 'The word list could not be loaded. Try opening it again.'));
+    }
+  });
+}
+
+navigationButtons.words.addEventListener('click', () => open('words'));
+navigationButtons.practice.addEventListener('click', () => open('practice'));
+open('words');

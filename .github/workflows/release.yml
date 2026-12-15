@@ -1,0 +1,67 @@
+name: Production release
+
+on:
+  workflow_call:
+    inputs:
+      checked-sha:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      release-tag:
+        description: Published production release tag (prod-<full Git SHA>)
+        type: string
+        required: true
+      rewind-database:
+        description: Rewind the shared database to this release's bookmark
+        type: boolean
+        required: true
+        default: true
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: cloudflare-production
+  queue: max
+
+jobs:
+  release:
+    name: Promote or restore the production release
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: cloudflare-production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .tool-versions
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.checked-sha != ''
+        with:
+          name: worker-production-${{ inputs.checked-sha }}
+          path: ${{ runner.temp }}/production-site/.cloudflare/output/v1
+      - name: Publish or restore the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
+          ACCESS_ISSUER: ${{ vars.CLOUDFLARE_ACCESS_ISSUER }}
+          ACCESS_AUDIENCE: ${{ vars.CLOUDFLARE_PRODUCTION_ACCESS_AUDIENCE }}
+          PREVIEW_AUDIENCE: ${{ vars.CLOUDFLARE_PREVIEW_ACCESS_AUDIENCE }}
+          CHECKED_SHA: ${{ inputs.checked-sha }}
+          RELEASE_TAG: ${{ inputs.release-tag }}
+          REWIND_DATABASE: ${{ inputs.rewind-database }}
+        run: |
+          if [[ -n "$CHECKED_SHA" ]]; then
+            [[ "$CHECKED_SHA" == "$GITHUB_SHA" ]]
+            node .github/scripts/production.mjs publish "$RUNNER_TEMP/production-site"
+          else
+            node .github/scripts/production.mjs restore
+          fi
