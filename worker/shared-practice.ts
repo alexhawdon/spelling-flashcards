@@ -97,10 +97,9 @@ export class SharedPractice extends DurableObject<RecoveryBindings> {
     };
   }
 
-  private turn(now: Date, early = false, prompt?: SharedWord): SharedTurn {
+  private turn(now: Date, early = false): SharedTurn {
     const { kv, sql } = this.ctx.storage;
     const base = { revision: this.revision(), canUndo: kv.get('undoMark') !== undefined };
-    if (prompt) return { ...base, prompt, nextReviewAt: null };
 
     const time = now.toISOString();
     const due = sql
@@ -206,7 +205,7 @@ export class SharedPractice extends DurableObject<RecoveryBindings> {
         sql.exec('DELETE FROM attempts WHERE id = ?', undo.attemptId);
         kv.delete('undoMark');
         this.advanceRevision();
-        return { status: 'saved', view: this.turn(now, false, word) };
+        return { status: 'saved', view: { ...this.turn(now), prompt: word } };
       }
 
       const word = sql
@@ -241,7 +240,7 @@ export class SharedPractice extends DurableObject<RecoveryBindings> {
         due: word.due,
       });
       this.advanceRevision();
-      return { status: 'saved', view: this.turn(now) };
+      return { status: 'saved', view: this.turn(now, action.early) };
     });
   }
 }

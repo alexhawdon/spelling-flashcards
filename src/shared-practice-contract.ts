@@ -44,7 +44,7 @@ export type WordAction = { revision: string } & (
 );
 
 export type PracticeAction = { revision: string } & (
-  | { kind: 'mark'; spelling: string; outcome: 'correct' | 'incorrect' }
+  | { kind: 'mark'; spelling: string; outcome: 'correct' | 'incorrect'; early?: boolean }
   | { kind: 'undo' }
 );
 

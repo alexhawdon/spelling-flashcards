@@ -65,7 +65,7 @@ function practiceAction(
     typeof spelling === 'string' &&
     (outcome === 'correct' || outcome === 'incorrect')
   ) {
-    return { kind, revision, spelling, outcome };
+    return { kind, revision, spelling, outcome, early: value.early === true };
   }
 }
 

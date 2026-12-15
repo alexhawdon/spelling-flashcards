@@ -5,6 +5,7 @@ import { command, githubEnvironment } from './release-command.mjs';
 
 const idPattern = /^[1-9][0-9]*$/;
 const artifactPattern = /^worker-preview-([0-9a-f]{40})$/;
+const rehearsalArtifactPattern = /^worker-(rehearsal(?:-bootstrap)?)-([0-9a-f]{40})-([1-9][0-9]*)$/;
 export const rehearsalBranch = 'integration/shared-practice-41';
 
 export function githubApi(env, run) {
@@ -111,16 +112,18 @@ export async function candidate(api, repository, { runId, runAttempt, number, re
   );
   if (!pr) return;
 
-  const pattern = rehearsal
-    ? new RegExp(`^worker-${rehearsal}-([0-9a-f]{40})-${run.run_attempt}$`)
-    : artifactPattern;
+  const artifactRevision = (name) => {
+    if (!rehearsal) return name.match(artifactPattern)?.[1];
+    const match = name.match(rehearsalArtifactPattern);
+    if (match?.[1] === rehearsal && match[3] === String(run.run_attempt)) return match[2];
+  };
   const pages = await api(`actions/runs/${runId}/artifacts`, '--paginate', '--slurp');
   const artifacts = pages
     .flatMap((page) => page.artifacts)
     .filter(
       ({ expired, name, workflow_run: source }) =>
         !expired &&
-        pattern.test(name) &&
+        artifactRevision(name) &&
         source?.id === run.id &&
         source.repository_id === repository.id &&
         source.head_repository_id === repository.id &&
@@ -132,7 +135,7 @@ export async function candidate(api, repository, { runId, runAttempt, number, re
   }
 
   const [artifact] = artifacts;
-  const revision = artifact.name.match(pattern)[1];
+  const revision = artifactRevision(artifact.name);
   if (!(await matchesRevision(api, pr, checkedPull, revision))) return;
   if (!Number.isSafeInteger(pr.number) || !Number.isSafeInteger(artifact.id)) {
     throw new Error('Invalid GitHub PR or artifact identifier');

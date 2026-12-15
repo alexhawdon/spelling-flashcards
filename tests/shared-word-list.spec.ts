@@ -83,9 +83,10 @@ test('deleting and re-adding a practised spelling starts a fresh card and keeps 
   await addWord(page, 'through');
   await page.getByRole('button', { name: 'Practice', exact: true }).click();
   await page.getByRole('button', { name: 'Correct', exact: true }).click();
+  const due = await page.locator('#next-review time').getAttribute('datetime');
   await page.getByRole('button', { name: 'Keep practising' }).click();
   await page.getByRole('button', { name: 'Correct', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
+  await expect(page.locator('#next-review time')).not.toHaveAttribute('datetime', due!);
 
   await otherPage.reload();
   await otherPage.getByRole('button', { name: 'Delete through' }).click();

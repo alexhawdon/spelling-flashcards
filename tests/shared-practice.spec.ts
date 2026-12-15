@@ -46,9 +46,12 @@ test('marks go straight to the next prompt and practice continues after caught u
   const originalDue = await nextReview.getAttribute('datetime');
   await page.getByRole('button', { name: 'Keep practising' }).click();
   await expect(page.getByRole('heading', { name: 'thought' })).toBeVisible();
+  await expect(page.getByText('All caught up · Early review')).toBeVisible();
   await page.getByRole('button', { name: 'Correct', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible();
   await expect(nextReview).not.toHaveAttribute('datetime', originalDue!);
+  await expect(page.getByRole('heading', { name: /through|thought/ })).toBeVisible();
+  await expect(page.getByText('All caught up · Early review')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Keep practising' })).toBeHidden();
 
   await page.getByRole('button', { name: 'Progress', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Weekly review accuracy' })).toBeVisible();

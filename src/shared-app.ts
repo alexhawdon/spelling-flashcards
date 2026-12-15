@@ -31,6 +31,7 @@ const navigationButtons = {
 
 let view: keyof typeof navigationButtons = 'words';
 let busy = false;
+let keepPractising = false;
 
 function find<T extends HTMLElement = HTMLElement>(selector: string, root: ParentNode = app) {
   const element = root.querySelector<T>(selector);
@@ -180,7 +181,8 @@ function renderTurn(turn: SharedTurn, focus = 'h1') {
   const stage = find('#practice-stage');
   const { prompt } = turn;
   heading.textContent = prompt?.spelling ?? (turn.nextReviewAt ? 'All caught up' : 'No words yet');
-  stage.textContent = prompt ? 'Read aloud' : 'Practice';
+  stage.textContent = 'Practice';
+  if (prompt) stage.textContent = turn.nextReviewAt ? 'All caught up · Early review' : 'Read aloud';
 
   const save = (action: PracticeAction) =>
     void run(async () => {
@@ -193,12 +195,13 @@ function renderTurn(turn: SharedTurn, focus = 'h1') {
         }
         renderTurn(result.view);
         if (result.status === 'conflict') {
+          keepPractising = false;
           showError('Practice changed on another device. The latest prompt is shown.');
         }
       } catch (error) {
         const message = 'The save could not be confirmed.';
         try {
-          renderTurn(await readSharedTurn());
+          renderTurn(await readSharedTurn(keepPractising));
           showError(`${message} The latest practice is shown.`);
         } catch {
           showError(errorMessage(error, `${message} Reopen Practice to check what was saved.`));
@@ -216,15 +219,16 @@ function renderTurn(turn: SharedTurn, focus = 'h1') {
     find('#reveal').addEventListener('click', () => renderReveal(turn, prompt));
     for (const outcome of ['correct', 'incorrect'] as const) {
       find(`#${outcome}`).addEventListener('click', () =>
-        save({ kind: 'mark', revision: turn.revision, spelling: prompt.spelling, outcome })
+        save({
+          kind: 'mark',
+          revision: turn.revision,
+          spelling: prompt.spelling,
+          outcome,
+          early: keepPractising,
+        })
       );
     }
   } else if (turn.nextReviewAt) {
-    const nextReview = find('#next-review');
-    const time = find<HTMLTimeElement>('time', nextReview);
-    time.dateTime = turn.nextReviewAt;
-    time.textContent = reviewDate.format(new Date(turn.nextReviewAt));
-    nextReview.hidden = false;
     const keep = find('#keep-practising');
     keep.hidden = false;
     keep.addEventListener('click', () => void run(() => loadTurn(true)));
@@ -232,6 +236,14 @@ function renderTurn(turn: SharedTurn, focus = 'h1') {
     const detail = find('#practice-detail');
     detail.textContent = 'Add a word to start practising.';
     detail.hidden = false;
+  }
+
+  if (turn.nextReviewAt) {
+    const nextReview = find('#next-review');
+    const time = find<HTMLTimeElement>('time', nextReview);
+    time.dateTime = turn.nextReviewAt;
+    time.textContent = reviewDate.format(new Date(turn.nextReviewAt));
+    nextReview.hidden = false;
   }
 
   const undo = find('#undo');
@@ -270,7 +282,9 @@ function renderReveal(turn: SharedTurn, prompt: SharedWord) {
 
 async function loadTurn(early = false) {
   try {
-    renderTurn(await readSharedTurn(early));
+    const turn = await readSharedTurn(early);
+    keepPractising = early;
+    renderTurn(turn);
   } catch (error) {
     showError(errorMessage(error, 'Practice could not be loaded. Try opening it again.'));
   }
