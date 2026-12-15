@@ -46,9 +46,8 @@ jobs:
           PREVIEW_AUDIENCE: ${{ vars.CLOUDFLARE_PREVIEW_ACCESS_AUDIENCE }}
           PRODUCTION_AUDIENCE: ${{ vars.CLOUDFLARE_PRODUCTION_ACCESS_AUDIENCE }}
           CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
-          SHARED_RELEASES_ENABLED: ${{ vars.SHARED_PRACTICE_RELEASES_ENABLED }}
         run: |
-          if [[ "$GITHUB_REF" == refs/heads/main && "$SHARED_RELEASES_ENABLED" == true ]]; then
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
             export ACCESS_AUDIENCE="$PRODUCTION_AUDIENCE"
             npm exec --no -- cf build --mode shared-production
             node .github/scripts/validate-build.mjs . production workspace
@@ -107,8 +106,7 @@ jobs:
     name: Publish production release
     if: >-
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-      github.ref == 'refs/heads/main' &&
-      vars.SHARED_PRACTICE_RELEASES_ENABLED == 'true'
+      github.ref == 'refs/heads/main'
     needs: [checks, browser-tests]
     permissions:
       actions: read

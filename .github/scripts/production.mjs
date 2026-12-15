@@ -110,8 +110,8 @@ async function uploadMetadata(release, tag, metadata) {
 export async function publish(artifact, env, { run = command, data = d1(env) } = {}) {
   const target = productionTarget(env);
   const { GITHUB_REPOSITORY: repository, GITHUB_SHA: sha, GITHUB_RUN_ID: runId } = env;
-  if (!gitSha.test(sha ?? '') || !env.CLOUDFLARE_D1_API_TOKEN) {
-    throw new Error('Expected the checked commit and D1 credential.');
+  if (!gitSha.test(sha ?? '')) {
+    throw new Error('Expected the checked commit.');
   }
   const tools = releaseTools(env, run);
   const currentMain = async () => {
@@ -218,7 +218,6 @@ export async function restore(
     if (capturedAt > now() || now() - capturedAt >= bookmarkWindow) {
       throw new Error('The release bookmark is outside the 7-day recovery window.');
     }
-    if (!env.CLOUDFLARE_D1_API_TOKEN) throw new Error('Expected the D1 credential.');
     const previous = await data.rewind(metadata.databaseId, metadata.bookmark);
     if (env.GITHUB_STEP_SUMMARY)
       await appendFile(env.GITHUB_STEP_SUMMARY, `D1 bookmark before rewind: \`${previous}\`.\n`);

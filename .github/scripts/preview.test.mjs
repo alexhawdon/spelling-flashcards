@@ -293,7 +293,6 @@ const previewSettings = {
   ACCESS_AUDIENCE: buildTarget.audience,
   CLOUDFLARE_ACCOUNT_ID: '3'.repeat(32),
   CLOUDFLARE_API_TOKEN: 'preview-scoped-token',
-  CLOUDFLARE_D1_API_TOKEN: 'd1-token',
   GITHUB_REPOSITORY: 'owner/spelling-flashcards',
   HOME: '/example/home',
   XDG_STATE_HOME: '/example/github-state',
@@ -324,7 +323,7 @@ function cloudflareHarness({
     lookups,
     async request(url, init) {
       if (url.includes('/d1/database')) {
-        assert.equal(init.headers.Authorization, 'Bearer d1-token');
+        assert.equal(init.headers.Authorization, 'Bearer preview-scoped-token');
         const db = { name: 'spelling-flashcards-pr-30', uuid: deploymentId };
         if (url.endsWith('?name=' + db.name)) return Response.json({ success: true, result: [db] });
         if (init.method === 'DELETE') {
@@ -416,7 +415,6 @@ function cloudflareHarness({
           )
         );
         assert.equal(config.env.DB.id, deploymentId);
-        assert.equal(options.env.CLOUDFLARE_D1_API_TOKEN, undefined);
         assert.equal(options.env.GITHUB_SHA, merge);
         operations.push('upload checked Preview');
         id ??= replacementId;

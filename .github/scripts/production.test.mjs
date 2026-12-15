@@ -23,7 +23,6 @@ const env = {
   PREVIEW_AUDIENCE: 'b'.repeat(64),
   CLOUDFLARE_ACCOUNT_ID: 'f'.repeat(32),
   CLOUDFLARE_API_TOKEN: 'test-deployment-credential',
-  CLOUDFLARE_D1_API_TOKEN: 'test-d1-credential',
   CLOUDFLARE_D1_DATABASE_ID: checkpoint.databaseId,
   GITHUB_REPOSITORY: 'alexhawdon/spelling-flashcards',
   GITHUB_SHA: sha,
@@ -83,7 +82,6 @@ function harness({
     async run(executable, args, options) {
       if (executable === 'gh') {
         assert.equal(options.env.CLOUDFLARE_API_TOKEN, undefined);
-        assert.equal(options.env.CLOUDFLARE_D1_API_TOKEN, undefined);
         if (args[0] === 'api') return JSON.stringify({ object: { sha: main } });
         assert.equal(args[2], tag);
         if (args[1] === 'view') {
@@ -112,7 +110,6 @@ function harness({
       }
       assert.equal(executable, 'cf');
       assert.equal(options.env.GH_TOKEN, undefined);
-      assert.equal(options.env.CLOUDFLARE_D1_API_TOKEN, undefined);
       if (args[1] === 'deployments') {
         return JSON.stringify({
           deployments: [{ versions: [{ version_id: active, percentage: 100 }] }],
@@ -195,7 +192,7 @@ test('code-only rollback skips D1 and can use an expired bookmark', async () => 
   const { calls, deps } = harness({
     metadata: { ...recorded, capturedAt: '2025-12-11T08:00:00Z' },
   });
-  await restore(tag, false, { ...env, CLOUDFLARE_D1_API_TOKEN: undefined }, deps);
+  await restore(tag, false, env, deps);
   assert.deepEqual(calls, ['activate earlier version']);
 });
 
@@ -214,9 +211,9 @@ test('rejects a release from another D1 database before rewinding', async () => 
   assert.deepEqual(calls, []);
 });
 
-test('D1 Time Travel uses the database credential and restores by bookmark', async () => {
+test('D1 Time Travel uses the production credential and restores by bookmark', async () => {
   const db = d1(env, async (url, init) => {
-    assert.equal(init.headers.Authorization, 'Bearer ' + env.CLOUDFLARE_D1_API_TOKEN);
+    assert.equal(init.headers.Authorization, 'Bearer ' + env.CLOUDFLARE_API_TOKEN);
     const base =
       'https://api.cloudflare.com/client/v4/accounts/' +
       env.CLOUDFLARE_ACCOUNT_ID +

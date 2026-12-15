@@ -35,7 +35,7 @@ async function cloudflare(
 }
 
 export function d1(env, request = fetch) {
-  const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_D1_API_TOKEN: token } = env;
+  const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = env;
   const call = (path, body, method) =>
     cloudflare(account, token, request, '/d1/database' + path, body, method);
   const database = (id) => {
