@@ -1,5 +1,5 @@
-import { type Card, createEmptyCard, fsrs, Rating, State } from 'ts-fsrs';
-import type { WordRecall } from './shared-practice-contract';
+import { type Card, createEmptyCard, fsrs, Rating } from 'ts-fsrs';
+import type { Mastery } from './shared-practice-contract';
 
 const scheduler = fsrs();
 
@@ -20,9 +20,13 @@ export function scheduleReview(card: Card | null, correct: boolean, now: Date): 
     .card;
 }
 
-export function wordRecall(card: Card | null, now: Date): WordRecall {
-  if (!card || card.state === State.New) return 'new';
-  if (card.state === State.Learning) return 'learning';
-  if (card.state === State.Relearning) return 'relearning';
-  return Math.round(100 * scheduler.get_retrievability(card, now, false));
+export function wordMastery(card: Pick<Card, 'stability'> | null): Mastery {
+  if (!card) return 'Not started';
+  // FSRS stability is the unrounded interval in days at 90% recall.
+  const days = card.stability;
+  if (days < 1) return 'Just starting';
+  if (days < 7) return 'Developing';
+  if (days < 21) return 'Becoming secure';
+  if (days < 60) return 'Secure';
+  return 'Well established';
 }

@@ -40,6 +40,6 @@ A marked **Attempt** on a **Word** that already has a review schedule.
 
 The state shown in the header when there are no **New words** or **Due words**. Practice offers the earliest future review, skipping the last attempted word for one turn when another word is available.
 
-**Estimated recall**
+**Mastery**
 
-FSRS's estimate of how likely the child is to remember a **Word** at the current time, shown as a percentage for words in regular review. The **Word list** labels short-term learning states **Learning** or **Relearning**.
+How long the child is predicted to remember a **Word** at 90% recall, measured by FSRS stability in days. A **New word** is **Not started**. Reviewed words progress from **Just starting** (under 1 day) to **Developing** (1 to under 7 days), **Becoming secure** (7 to under 21 days), **Secure** (21 to under 60 days) and **Well established** (60 days or more).

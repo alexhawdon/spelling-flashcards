@@ -12,18 +12,12 @@ import type {
   SharedWord,
   SharedWords,
   WordAction,
-  WordRecall,
 } from './shared-practice-contract';
 import './style.css';
 
 const app = document.querySelector<HTMLElement>('#app')!;
 const header = document.querySelector<HTMLElement>('.site-header')!;
 const navigation = header.querySelector<HTMLElement>('#app-navigation')!;
-const memoryLabels = {
-  new: 'New word',
-  learning: 'Learning',
-  relearning: 'Relearning',
-} satisfies Record<Exclude<WordRecall, number>, string>;
 const relativeReviewTime = new Intl.RelativeTimeFormat('en-GB');
 const minuteMs = 60_000;
 const reviewUnits = [
@@ -179,13 +173,11 @@ function renderWords(data: SharedWords, draft?: SharedWord, focus = '#spelling')
       prompt.textContent = word.promptSentence;
       details.append(prompt);
     }
-    const memory = document.createElement('p');
-    memory.className = 'word-memory';
-    memory.textContent =
-      typeof word.recall === 'number'
-        ? `Estimated recall ${word.recall}%`
-        : memoryLabels[word.recall];
-    details.append(memory);
+    const mastery = document.createElement('p');
+    mastery.className = 'mastery';
+    mastery.dataset.mastery = word.mastery;
+    mastery.textContent = `Mastery · ${word.mastery}`;
+    details.append(mastery);
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'secondary remove-word';

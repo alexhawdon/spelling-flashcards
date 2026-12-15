@@ -55,7 +55,7 @@ Find the numeric CI run ID in its GitHub Actions URL. Find the existing Preview 
 
 ## Launch shared practice
 
-1. Open the checked private Preview separately as each parent. Add a synthetic Word, mark it, and verify that Practice continues while the header shows **All caught up**. Check that both parents see the same Word list and recall estimate, and that a separate Preview has its own storage. Verify that the page and API require sign-in.
+1. Open the checked private Preview separately as each parent. Add a synthetic Word, mark it, and verify that Practice continues while the header shows **All caught up**. Check that both parents see the same Word list and Mastery category, and that a separate Preview has its own storage. Verify that the page and API require sign-in.
 2. Confirm the production Access policy. At the agreed launch, enable the repository variable `SHARED_PRACTICE_RELEASES_ENABLED` and run **CI** on current `main`. Subsequent checked main builds use the same release workflow. A build superseded by a newer main commit is skipped.
 3. Check the **Releases** page for the published `prod-<Git SHA>` release. Its `production.json` asset records the Worker version, Durable Object ID, schema, capture time, and opaque bookmark. The release holds deployment metadata. Cloudflare account permissions control access to the practice data.
 4. Verify the reported Worker version serves 100% of production traffic. Confirm that each parent sees the same initial Word list and that a signed-out request redirects to Access. The earlier browser-local deployment stored its data in IndexedDB.

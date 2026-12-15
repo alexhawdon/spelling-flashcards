@@ -64,10 +64,40 @@ main,
   color: #29265f;
 }
 
-.word-memory {
+p.mastery {
+  width: fit-content;
+  margin-top: 0.35rem;
+  padding: 0.18rem 0.55rem;
+  border-radius: 0.65rem;
+  font-size: 0.8125rem;
+  font-weight: 650;
   color: #4c5674;
-  font-size: 0.875rem;
-  font-variant-numeric: tabular-nums;
+  background: #eef2fb;
+}
+
+.mastery[data-mastery="Just starting"] {
+  color: #81420b;
+  background: #ffedcf;
+}
+
+.mastery[data-mastery="Developing"] {
+  color: #40388c;
+  background: #eae9ff;
+}
+
+.mastery[data-mastery="Becoming secure"] {
+  color: #194d80;
+  background: #deefff;
+}
+
+.mastery[data-mastery="Secure"] {
+  color: #105953;
+  background: #d8f4f0;
+}
+
+.mastery[data-mastery="Well established"] {
+  color: #fff;
+  background: #216448;
 }
 
 .flashcard-icon {

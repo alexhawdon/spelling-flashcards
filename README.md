@@ -1,6 +1,6 @@
 # Spelling Flashcards
 
-Two parents can take turns practising spelling with the same child. Practice always shows the next word. The Word list follows review order and shows FSRS estimated recall. One Cloudflare Worker protects and serves the app, backed by a SQLite Durable Object.
+Two parents can take turns practising spelling with the same child. Practice always shows the next word. The Word list follows review order and shows Mastery based on FSRS stability. One Cloudflare Worker protects and serves the app, backed by a SQLite Durable Object.
 
 ## Setup
 
@@ -36,7 +36,7 @@ GitHub runs CodeQL separately from CI. Pin each action in repository workflows t
 | File | Responsibility |
 | --- | --- |
 | [`src/main.ts`](src/main.ts) | Render the Word list and Practice and handle user actions. |
-| [`src/practice.ts`](src/practice.ts) | FSRS scheduling and recall estimates. |
+| [`src/practice.ts`](src/practice.ts) | FSRS scheduling and Mastery categories. |
 | [`worker/shared-practice.ts`](worker/shared-practice.ts) | Choose prompts and apply revision-checked changes in SQLite. |
 | [`worker/release-workflow.ts`](worker/release-workflow.ts) | Capture and restore release bookmarks through internal Durable Object calls. |
 

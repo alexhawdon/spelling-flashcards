@@ -7,11 +7,17 @@ export type SharedWord = {
   promptSentence: string;
 };
 
-export type WordRecall = number | 'new' | 'learning' | 'relearning';
+export type Mastery =
+  | 'Not started'
+  | 'Just starting'
+  | 'Developing'
+  | 'Becoming secure'
+  | 'Secure'
+  | 'Well established';
 
 export interface SharedWords {
   revision: string;
-  words: (SharedWord & { recall: WordRecall })[];
+  words: (SharedWord & { mastery: Mastery })[];
   nextReviewAt: string | null;
 }
 

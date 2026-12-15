@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { readCard, scheduleReview, wordRecall } from '../src/practice';
+import { readCard, scheduleReview, wordMastery } from '../src/practice';
 import type {
   PracticeAction,
   SaveResult,
@@ -98,7 +98,7 @@ export class SharedPractice extends DurableObject<PracticeBindings> {
       words: rows.map(({ spelling, promptSentence, card }) => ({
         spelling,
         promptSentence,
-        recall: wordRecall(card ? readCard(card) : null, now),
+        mastery: wordMastery(card ? readCard(card) : null),
       })),
       nextReviewAt: firstDue && firstDue > time ? firstDue : null,
     };
