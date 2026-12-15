@@ -43,19 +43,44 @@ test('practice keeps showing prompts and the header reports when reviews are cau
   await page.getByRole('button', { name: 'Incorrect', exact: true }).click();
 
   await expect(caughtUp).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'thought' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'through' })).toBeVisible();
   const nextReview = caughtUp.locator('time');
   await expect(nextReview).toHaveText('in 1 minute');
   const originalDue = await nextReview.getAttribute('datetime');
   await page.getByRole('button', { name: 'Correct', exact: true }).click();
-  await expect(nextReview).not.toHaveAttribute('datetime', originalDue!);
-  await expect(page.getByRole('heading', { name: /through|thought/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'thought' })).toBeVisible();
+  await expect(nextReview).toHaveAttribute('datetime', originalDue!);
   await expect(caughtUp).toBeVisible();
 
   await page.getByRole('button', { name: 'Word list', exact: true }).click();
   await expect(caughtUp).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Word list' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Progress' })).toHaveCount(0);
+});
+
+test('a miss in a three-word list gives the child another word before retrying', async ({
+  page,
+}) => {
+  for (const word of ['cat', 'dog', 'fox']) await addWord(page, word);
+  const practice = page.getByRole('button', { name: 'Practice', exact: true });
+  await practice.click();
+  for (const word of ['cat', 'dog']) {
+    await expect(page.getByRole('heading', { name: word })).toBeVisible();
+    await page.getByRole('button', { name: 'Correct', exact: true }).click();
+  }
+  await expect(page.getByRole('heading', { name: 'fox' })).toBeVisible();
+  await page.getByRole('button', { name: 'Incorrect', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'cat' })).toBeVisible();
+  await page.getByRole('button', { name: 'Word list', exact: true }).click();
+  await expect(page.getByRole('list', { name: 'Spellings' }).getByRole('strong')).toHaveText([
+    'cat',
+    'fox',
+    'dog',
+  ]);
+  await practice.click();
+  await expect(page.getByRole('heading', { name: 'cat' })).toBeVisible();
+  await page.getByRole('button', { name: 'Correct', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'fox' })).toBeVisible();
 });
 
 test('practice has only reveal and marking controls and rejects old undo requests', async ({

@@ -38,7 +38,7 @@ A marked **Attempt** on a **Word** that already has a review schedule.
 
 **Caught up**
 
-The state shown in the header when there are no **New words** or **Due words**. Practice offers the earliest future review.
+The state shown in the header when there are no **New words** or **Due words**. Practice offers the earliest future review, skipping the last attempted word for one turn when another word is available.
 
 **Estimated recall**
 

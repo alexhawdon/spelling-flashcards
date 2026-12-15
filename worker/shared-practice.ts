@@ -71,6 +71,16 @@ export class SharedPractice extends DurableObject<PracticeBindings> {
     this.ctx.storage.kv.put('revision', crypto.randomUUID());
   }
 
+  private avoidImmediateRepeat(words: SharedWord[]) {
+    if (words.length < 2) return;
+    const last = this.ctx.storage.sql
+      .exec<{ spelling: string }>('SELECT spelling FROM attempts ORDER BY rowid DESC LIMIT 1')
+      .toArray()[0];
+    if (words[0].spelling === last?.spelling) {
+      [words[0], words[1]] = [words[1], words[0]];
+    }
+  }
+
   private wordList(now = new Date()): SharedWords {
     const time = now.toISOString();
     const rows = this.ctx.storage.sql
@@ -82,6 +92,7 @@ export class SharedPractice extends DurableObject<PracticeBindings> {
       )
       .toArray();
     const firstDue = rows[0]?.due;
+    if (firstDue && firstDue > time) this.avoidImmediateRepeat(rows);
     return {
       revision: this.revision(),
       words: rows.map(({ spelling, promptSentence, card }) => ({
@@ -113,16 +124,19 @@ export class SharedPractice extends DurableObject<PracticeBindings> {
         .toArray()[0];
     if (ready) return { revision, prompt: ready, nextReviewAt: null };
 
-    const next = sql
+    const upcoming = sql
       .exec<SharedWord & { due: string }>(
-        'SELECT spelling, promptSentence, due FROM words WHERE due > ? ORDER BY due, addedAt, spelling LIMIT 1',
+        'SELECT spelling, promptSentence, due FROM words WHERE due > ? ORDER BY due, addedAt, spelling LIMIT 2',
         time
       )
-      .toArray()[0];
+      .toArray();
+    const nextReviewAt = upcoming[0]?.due ?? null;
+    this.avoidImmediateRepeat(upcoming);
+    const next = upcoming[0];
     return {
       revision,
       prompt: next ? { spelling: next.spelling, promptSentence: next.promptSentence } : null,
-      nextReviewAt: next?.due ?? null,
+      nextReviewAt,
     };
   }
 
