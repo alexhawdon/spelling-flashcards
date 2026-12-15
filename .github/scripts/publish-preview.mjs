@@ -1,9 +1,8 @@
 import { appendFile, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { audiencePattern, issuerPattern, previewWorkerName } from '../../hosting-targets.ts';
-import { gitSha, versionIdPattern } from '../../worker/checkpoint-contract.ts';
 import { closedPreview, githubApi, verifyPreview } from './preview.mjs';
-import { command, publisherEnvironment } from './release-command.mjs';
+import { command, gitSha, publisherEnvironment, versionIdPattern } from './release-command.mjs';
 import { validateBuildOutput } from './validate-build.mjs';
 
 const previewIdPattern = /^[0-9a-f]{32}$/;

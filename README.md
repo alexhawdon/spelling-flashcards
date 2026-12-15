@@ -26,7 +26,7 @@ Run `npm run dev:shared` and open the local URL it prints to use the shared app 
 | `npm test` | Run the legacy browser checks in Chromium and WebKit with mobile emulation. |
 | `npm run build:shared-preview` | Build the shared Worker and assets in `.cloudflare/output/v1/`. |
 | `npm run test:shared` | Run the browser checks against the shared preview build and disposable local storage. Build the preview first. |
-| `npm run test:hosting` | Verify checked artifacts, preview publication and cleanup, production checkpoint gates, and the recovery protocol. |
+| `npm run test:hosting` | Verify checked artifacts, preview publication and cleanup, checked production publishing, and maintainer recovery requests. |
 | `npm test -- tests/practice.spec.ts --project='Mobile Safari'` | Run one test file in one browser project. |
 | `npm test -- --ui` | Explore and rerun tests in the Playwright UI. |
 

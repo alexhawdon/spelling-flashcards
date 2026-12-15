@@ -8,10 +8,7 @@ import {
   wordsPath,
 } from '../src/shared-practice-contract';
 import { hasAccess } from './access';
-import { handleCheckpoint } from './checkpoint';
-import { checkpointPath } from './checkpoint-contract';
-import { handleRecovery, type RecoveryBindings } from './recovery';
-import { recoveryPath } from './recovery-contract';
+import { type AccessBindings, handleRecovery, recoveryPath } from './recovery';
 import type { SharedPractice } from './shared-practice';
 
 export { SharedPractice } from './shared-practice';
@@ -22,12 +19,7 @@ function json(data: unknown, status = 200, headers?: HeadersInit): Response {
   return response;
 }
 
-function read(view: unknown) {
-  return view === undefined ? json({ message: 'Shared practice is paused.' }, 503) : json(view);
-}
-
-function write<View>(result: SaveResult<View> | undefined) {
-  if (!result) return json({ message: 'Shared practice saves are paused.' }, 503);
+function write<View>(result: SaveResult<View>) {
   return json(result, { saved: 200, invalid: 400, conflict: 409 }[result.status]);
 }
 
@@ -70,7 +62,7 @@ function practiceAction(
 }
 
 export default {
-  async fetch(request: Request, env: RecoveryBindings, ctx: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, env: AccessBindings, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
     const namespace = ctx.exports
@@ -80,20 +72,15 @@ export default {
         namespace.getByName('practice').recover(command)
       );
     }
-    if (path === checkpointPath) {
-      return handleCheckpoint(request, env, (id, requireEmpty) =>
-        namespace.getByName('practice').checkpoint(id, requireEmpty)
-      );
-    }
     if (!(await hasAccess(request, env.ACCESS_ISSUER, env.ACCESS_AUDIENCE))) {
       return json({ message: 'Sign in to view shared practice.' }, 401);
     }
 
     const practice = namespace.getByName('practice');
     if (request.method === 'GET') {
-      if (path === wordsPath) return read(await practice.readWords());
+      if (path === wordsPath) return json(await practice.readWords());
       if (path === practicePath)
-        return read(await practice.readTurn(url.searchParams.has('early')));
+        return json(await practice.readTurn(url.searchParams.has('early')));
       if (path === weeklyReviewsPath) {
         const before = url.searchParams.get('before');
         const timeZone = url.searchParams.get('timeZone');
@@ -104,7 +91,7 @@ export default {
         ) {
           return invalid('Invalid weekly review calendar or cursor.');
         }
-        return read(await practice.readWeeklyReviews(timeZone, before));
+        return json(await practice.readWeeklyReviews(timeZone, before));
       }
     }
 

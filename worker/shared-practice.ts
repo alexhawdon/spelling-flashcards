@@ -9,12 +9,9 @@ import type {
   SharedWords,
   WordAction,
 } from '../src/shared-practice-contract';
-import { capturePracticeCheckpoint } from './checkpoint';
-import { PracticeRecovery } from './practice-recovery';
-import { currentPracticeSchema, initializePracticeSchema, practiceSchema } from './practice-schema';
+import { initializePracticeSchema } from './practice-schema';
 import { weeklyReviewPage } from './progress';
-import type { RecoveryBindings } from './recovery';
-import type { RecoveryRequest } from './recovery-contract';
+import { type AccessBindings, recoverPractice } from './recovery';
 
 type StoredWord = SharedWord & {
   card: string | null;
@@ -40,44 +37,14 @@ function readCard(value: string): Card {
   };
 }
 
-export class SharedPractice extends DurableObject<RecoveryBindings> {
-  private readonly recovery?: PracticeRecovery;
-
-  constructor(ctx: DurableObjectState, env: RecoveryBindings) {
+export class SharedPractice extends DurableObject<AccessBindings> {
+  constructor(ctx: DurableObjectState, env: AccessBindings) {
     super(ctx, env);
-    if (env.RECOVERY_PHASE) {
-      this.recovery = new PracticeRecovery(ctx, env);
-      return;
-    }
     initializePracticeSchema(ctx.storage);
   }
 
-  async recover(command: RecoveryRequest) {
-    return (await this.recovery?.run(command)) ?? { status: 'conflict' as const };
-  }
-
-  async checkpoint(expectedObjectId: string, requireEmpty: boolean) {
-    if (this.recovery) return;
-    const { sql } = this.ctx.storage;
-    if (
-      requireEmpty &&
-      (this.env.CHECKPOINT_PHASE !== 'bootstrap' ||
-        sql
-          .exec<{ present: number }>(
-            'SELECT EXISTS(SELECT 1 FROM words) OR EXISTS(SELECT 1 FROM attempts) AS present'
-          )
-          .one().present !== 0)
-    )
-      return;
-    return capturePracticeCheckpoint(this.ctx, expectedObjectId);
-  }
-
-  private canRead() {
-    return (
-      !this.recovery ||
-      (this.env.RECOVERY_PHASE === 'verify' &&
-        practiceSchema(this.ctx.storage) === currentPracticeSchema)
-    );
+  recover(command: Parameters<typeof recoverPractice>[1]) {
+    return recoverPractice(this.ctx, command);
   }
 
   private revision() {
@@ -132,23 +99,18 @@ export class SharedPractice extends DurableObject<RecoveryBindings> {
   }
 
   readWords() {
-    if (this.canRead()) return this.wordList();
+    return this.wordList();
   }
 
   readTurn(early: boolean) {
-    if (this.canRead()) return this.turn(new Date(), early);
+    return this.turn(new Date(), early);
   }
 
   readWeeklyReviews(timeZone: string, before: string | null) {
-    if (this.canRead()) return weeklyReviewPage(this.ctx.storage.sql, timeZone, before);
+    return weeklyReviewPage(this.ctx.storage.sql, timeZone, before);
   }
 
-  private get writesPaused() {
-    return Boolean(this.recovery || this.env.CHECKPOINT_PHASE === 'bootstrap');
-  }
-
-  saveWord(action: WordAction): SaveResult<SharedWords> | undefined {
-    if (this.writesPaused) return;
+  saveWord(action: WordAction): SaveResult<SharedWords> {
     const { kv, sql } = this.ctx.storage;
     return this.ctx.storage.transactionSync(() => {
       if (action.revision !== this.revision()) {
@@ -182,8 +144,7 @@ export class SharedPractice extends DurableObject<RecoveryBindings> {
     });
   }
 
-  saveMark(action: PracticeAction): SaveResult<SharedTurn> | undefined {
-    if (this.writesPaused) return;
+  saveMark(action: PracticeAction): SaveResult<SharedTurn> {
     const { kv, sql } = this.ctx.storage;
     return this.ctx.storage.transactionSync(() => {
       const now = new Date();

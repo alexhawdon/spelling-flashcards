@@ -1,12 +1,9 @@
 import { appendFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { gitSha } from '../../worker/checkpoint-contract.ts';
-import { command, githubEnvironment } from './release-command.mjs';
+import { command, githubEnvironment, gitSha } from './release-command.mjs';
 
 const idPattern = /^[1-9][0-9]*$/;
 const artifactPattern = /^worker-preview-([0-9a-f]{40})$/;
-const rehearsalArtifactPattern = /^worker-(rehearsal(?:-bootstrap)?)-([0-9a-f]{40})-([1-9][0-9]*)$/;
-export const rehearsalBranch = 'integration/shared-practice-41';
 
 export function githubApi(env, run) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(env.GITHUB_REPOSITORY ?? '')) {
@@ -65,7 +62,7 @@ async function matchesRevision(api, pr, checkedPull, revision) {
   );
 }
 
-export async function candidate(api, repository, { runId, runAttempt, number, rehearsal }) {
+export async function candidate(api, repository, { runId, runAttempt, number }) {
   if (!idPattern.test(runId ?? '')) return;
   const run = await api(`actions/runs/${runId}`);
   if (
@@ -78,7 +75,6 @@ export async function candidate(api, repository, { runId, runAttempt, number, re
     (runAttempt !== undefined && String(run.run_attempt) !== runAttempt) ||
     run.head_repository?.id !== repository.id ||
     run.actor.login === 'dependabot[bot]' ||
-    (rehearsal && run.head_branch !== rehearsalBranch) ||
     !gitSha.test(run.head_sha)
   )
     return;
@@ -112,18 +108,13 @@ export async function candidate(api, repository, { runId, runAttempt, number, re
   );
   if (!pr) return;
 
-  const artifactRevision = (name) => {
-    if (!rehearsal) return name.match(artifactPattern)?.[1];
-    const match = name.match(rehearsalArtifactPattern);
-    if (match?.[1] === rehearsal && match[3] === String(run.run_attempt)) return match[2];
-  };
   const pages = await api(`actions/runs/${runId}/artifacts`, '--paginate', '--slurp');
   const artifacts = pages
     .flatMap((page) => page.artifacts)
     .filter(
       ({ expired, name, workflow_run: source }) =>
         !expired &&
-        artifactRevision(name) &&
+        artifactPattern.test(name) &&
         source?.id === run.id &&
         source.repository_id === repository.id &&
         source.head_repository_id === repository.id &&
@@ -135,7 +126,7 @@ export async function candidate(api, repository, { runId, runAttempt, number, re
   }
 
   const [artifact] = artifacts;
-  const revision = artifactRevision(artifact.name);
+  const revision = artifact.name.match(artifactPattern)[1];
   if (!(await matchesRevision(api, pr, checkedPull, revision))) return;
   if (!Number.isSafeInteger(pr.number) || !Number.isSafeInteger(artifact.id)) {
     throw new Error('Invalid GitHub PR or artifact identifier');
@@ -156,7 +147,6 @@ export async function candidate(api, repository, { runId, runAttempt, number, re
     artifact_id: String(artifact.id),
     run_id: runId,
     run_attempt: String(run.run_attempt),
-    ...(rehearsal ? { digest: artifact.digest } : {}),
   };
 }
 
