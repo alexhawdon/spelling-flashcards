@@ -64,7 +64,7 @@ jobs:
         with:
           node-version-file: .tool-versions
       - id: candidate
-        run: node .github/scripts/preview.mjs resolve
+        run: node .github/scripts/preview.mjs
         env:
           GH_TOKEN: ${{ github.token }}
 

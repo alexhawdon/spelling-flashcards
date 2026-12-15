@@ -113,7 +113,6 @@ main {
 }
 
 h1,
-h2,
 p {
   margin-block: 0;
 }
@@ -295,11 +294,6 @@ input {
 
 .revealed-word:focus-visible {
   outline-offset: -0.4rem;
-}
-
-.reveal-screen .error:not(:empty) {
-  padding: 0 1rem 1rem;
-  text-align: center;
 }
 
 .practice-actions {

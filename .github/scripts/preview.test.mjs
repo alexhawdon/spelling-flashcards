@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
+import { verifyPreview } from './preview.mjs';
 import { validateBuildOutput } from './validate-build.mjs';
 
 const execute = promisify(execFile);
@@ -74,6 +75,10 @@ async function gate(
     'actions/runs/20/artifacts': [{ artifacts: [site] }],
     [`git/commits/${merge}`]: { parents: [{ sha: testedBase }, { sha: head }] },
   };
+  if (command === 'verify') {
+    const ok = await verifyPreview(async (path) => responses[path], repository, checkedJob);
+    return ok ? { publish: 'true' } : {};
+  }
   for (const [endpoint, response] of Object.entries(responses)) {
     writeFileSync(join(dir, endpoint.replaceAll('/', '_')), JSON.stringify(response));
   }
@@ -86,7 +91,7 @@ cat "${dir}/$file"
 `,
     { mode: 0o755 }
   );
-  await execute(process.execPath, ['.github/scripts/preview.mjs', ...command], {
+  await execute(process.execPath, ['.github/scripts/preview.mjs'], {
     env: {
       ...process.env,
       PATH: `${dir}:${process.env.PATH}`,
@@ -105,7 +110,7 @@ cat "${dir}/$file"
 }
 
 test('resolves the exact artifact and merge revision from a successful same-repository PR run', async (t) => {
-  assert.deepEqual(await gate(t, ['resolve']), {
+  assert.deepEqual(await gate(t, 'resolve'), {
     number: '30',
     revision: merge,
     artifact_id: '40',
@@ -116,7 +121,7 @@ test('resolves the exact artifact and merge revision from a successful same-repo
 
 test('manual reset pins the checked CI run, attempt, revision and artifact for the selected PR', async (t) => {
   const inputs = { operation: 'reset', pr: '30', ci_run: '20' };
-  assert.deepEqual(await gate(t, ['resolve'], { inputs }), {
+  assert.deepEqual(await gate(t, 'resolve', { inputs }), {
     number: '30',
     revision: merge,
     artifact_id: '40',
@@ -127,13 +132,13 @@ test('manual reset pins the checked CI run, attempt, revision and artifact for t
 
 test('an artifact associated with another CI run cannot be published', async (t) => {
   const site = { ...artifact, workflow_run: { ...artifact.workflow_run, id: 21 } };
-  await assert.rejects(gate(t, ['resolve'], { site }), /Expected one build artifact/);
+  await assert.rejects(gate(t, 'resolve', { site }), /Expected one build artifact/);
 });
 
 test('production and old static artifacts cannot be published as a shared preview', async (t) => {
   for (const name of [`worker-production-${merge}`, `vite-dist-${merge}`]) {
     await assert.rejects(
-      gate(t, ['resolve'], { site: { ...artifact, name } }),
+      gate(t, 'resolve', { site: { ...artifact, name } }),
       /Expected one build artifact/
     );
   }
@@ -141,21 +146,18 @@ test('production and old static artifacts cannot be published as a shared previe
 
 test('recognises the checked merge after GitHub refreshes the synthetic merge ref', async (t) => {
   const pull = { ...pr, merge_commit_sha: previous };
-  assert.deepEqual(await gate(t, ['verify', '30', merge, '20', '1', '40'], { pull }), {
+  assert.deepEqual(await gate(t, 'verify', { pull }), {
     publish: 'true',
   });
 });
 
 test('rejects a merge of the current head into a different base revision', async (t) => {
-  assert.deepEqual(
-    await gate(t, ['verify', '30', merge, '20', '1', '40'], { testedBase: 'd'.repeat(40) }),
-    {}
-  );
+  assert.deepEqual(await gate(t, 'verify', { testedBase: 'd'.repeat(40) }), {});
 });
 
 test('accepts the current GitHub merge when the run has no PR association', async (t) => {
   const workflow = { ...run, pull_requests: [] };
-  assert.deepEqual(await gate(t, ['resolve'], { workflow }), {
+  assert.deepEqual(await gate(t, 'resolve', { workflow }), {
     number: '30',
     revision: merge,
     artifact_id: '40',
@@ -166,32 +168,32 @@ test('accepts the current GitHub merge when the run has no PR association', asyn
 
 test('a newer PR head prevents an already queued build from publishing', async (t) => {
   const pull = { ...pr, head: { ...pr.head, sha: previous } };
-  assert.deepEqual(await gate(t, ['verify', '30', merge, '20', '1', '40'], { pull }), {});
+  assert.deepEqual(await gate(t, 'verify', { pull }), {});
 });
 
 test('closing the PR prevents an already queued build from publishing', async (t) => {
   const pull = { ...pr, state: 'closed' };
-  assert.deepEqual(await gate(t, ['verify', '30', merge, '20', '1', '40'], { pull }), {});
+  assert.deepEqual(await gate(t, 'verify', { pull }), {});
 });
 
 test('an outdated workflow attempt cannot publish', async (t) => {
   const workflow = { ...run, run_attempt: 2 };
-  assert.deepEqual(await gate(t, ['verify', '30', merge, '20', '1', '40'], { workflow }), {});
+  assert.deepEqual(await gate(t, 'verify', { workflow }), {});
 });
 
 test('a failed workflow cannot publish', async (t) => {
   const workflow = { ...run, conclusion: 'failure' };
-  assert.deepEqual(await gate(t, ['resolve'], { workflow }), {});
+  assert.deepEqual(await gate(t, 'resolve', { workflow }), {});
 });
 
 test('a fork run is ineligible for preview hosting', async (t) => {
   const workflow = { ...run, head_repository: { ...repository, id: 50 } };
-  assert.deepEqual(await gate(t, ['resolve'], { workflow }), {});
+  assert.deepEqual(await gate(t, 'resolve', { workflow }), {});
 });
 
 test('a maintainer rerun of Dependabot CI remains ineligible for preview hosting', async (t) => {
   const pull = { ...pr, user: { login: 'dependabot[bot]' } };
-  assert.deepEqual(await gate(t, ['resolve'], { pull }), {});
+  assert.deepEqual(await gate(t, 'resolve', { pull }), {});
 });
 
 const buildTarget = {
@@ -468,12 +470,8 @@ test('a reset cannot retire a differently identified Preview or proceed with inv
   assert.deepEqual(operations, []);
 });
 
-test('cleanup verifies a closed PR and retires just its immutable Preview ID', async (t) => {
+test('cleanup verifies a closed PR and retires just its immutable Preview ID', async () => {
   const { retirePreview } = await import('./publish-preview.mjs');
-  assert.deepEqual(await gate(t, ['closed', '30']), {});
-  assert.deepEqual(await gate(t, ['closed', '30'], { pull: { ...pr, state: 'closed' } }), {
-    closed: 'true',
-  });
   const { operations, ...dependencies } = cloudflareHarness({ pull: { ...pr, state: 'closed' } });
   assert.equal(await retirePreview('30', previewSettings, dependencies), previewId);
   assert.equal(await retirePreview('30', previewSettings, dependencies), undefined);
@@ -547,7 +545,7 @@ test('a changed PR head between retirement and replacement prevents stale upload
 
 test('a main advance makes a queued checked PR revision ineligible', async (t) => {
   const pull = { ...pr, base: { ...pr.base, sha: 'd'.repeat(40) } };
-  assert.deepEqual(await gate(t, ['verify', '30', merge, '20', '1', '40'], { pull }), {});
+  assert.deepEqual(await gate(t, 'verify', { pull }), {});
 });
 
 test('a manual reset refuses CI from a different PR or a closed PR', async (t) => {
@@ -557,7 +555,7 @@ test('a manual reset refuses CI from a different PR or a closed PR', async (t) =
     { workflow: { ...run, pull_requests: [{ ...run.pull_requests[0], number: 31 }] } },
   ]) {
     await assert.rejects(
-      gate(t, ['resolve'], { inputs, ...variant }),
+      gate(t, 'resolve', { inputs, ...variant }),
       /does not check the current eligible PR/
     );
   }

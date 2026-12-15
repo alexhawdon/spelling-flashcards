@@ -1,12 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { productionWorkerName, databaseIdPattern } from '../../hosting-targets.ts';
-
-class CloudflareResponseError extends Error {
-  constructor(status) {
-    super(`Cloudflare release operation failed (HTTP ${status}).`);
-    this.status = status;
-  }
-}
+import { productionWorkerName, uuidPattern } from '../../hosting-targets.ts';
 
 async function cloudflare(
   account,
@@ -30,7 +23,8 @@ async function cloudflare(
     }
   );
   const data = await response.json().catch(() => undefined);
-  if (!response.ok || data?.success !== true) throw new CloudflareResponseError(response.status);
+  if (!response.ok || data?.success !== true)
+    throw new Error(`Cloudflare release operation failed (HTTP ${response.status}).`);
   return data.result;
 }
 
@@ -39,7 +33,7 @@ export function d1(env, request = fetch) {
   const call = (path, body, method) =>
     cloudflare(account, token, request, '/d1/database' + path, body, method);
   const database = (id) => {
-    if (!databaseIdPattern.test(id ?? '')) throw new Error('Invalid D1 database ID.');
+    if (!uuidPattern.test(id ?? '')) throw new Error('Invalid D1 database ID.');
     return '/' + id;
   };
   return {
@@ -73,7 +67,7 @@ export function d1(env, request = fetch) {
         return;
       }
       const db = existing ?? (await call('', { name, primary_location_hint: 'weur' }));
-      if (db.name !== name || !databaseIdPattern.test(db.uuid))
+      if (db.name !== name || !uuidPattern.test(db.uuid))
         throw new Error('Unexpected Preview database.');
       return db.uuid;
     },

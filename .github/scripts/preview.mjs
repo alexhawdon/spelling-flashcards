@@ -10,24 +10,12 @@ export function githubApi(env, run) {
     throw new Error('Expected the GitHub repository.');
   }
   const endpoint = `repos/${env.GITHUB_REPOSITORY}`;
-  const github = (path, options, ...args) =>
-    run('gh', ['api', '--method', 'GET', path ? `${endpoint}/${path}` : endpoint, ...args], {
-      env: githubEnvironment(env),
-      ...options,
-    });
-
-  return {
-    async json(path, ...args) {
-      return JSON.parse(await github(path, undefined, ...args));
-    },
-    archive(id) {
-      if (!idPattern.test(id)) throw new Error('Expected a GitHub artifact ID.');
-      return github(`actions/artifacts/${id}/zip`, {
-        encoding: 'buffer',
-        maxBuffer: 16 * 1024 * 1024,
-      });
-    },
-  };
+  return async (path, ...args) =>
+    JSON.parse(
+      await run('gh', ['api', '--method', 'GET', endpoint + '/' + path, ...args], {
+        env: githubEnvironment(env),
+      })
+    );
 }
 
 function output(values) {
@@ -178,39 +166,22 @@ async function main() {
     workflow_run: eventRun,
     inputs,
   } = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
-  const { json: api } = githubApi(env, command);
-  const [operation, ...args] = process.argv.slice(2);
-  if (operation === 'resolve') {
-    if (inputs) {
-      const number = String(inputs.pr ?? '');
-      const runId = String(inputs.ci_run ?? '');
-      if (!idPattern.test(number) || !idPattern.test(runId)) {
-        throw new Error('Expected a PR number and the successful CI run ID.');
-      }
-      const result = await candidate(api, repository, { number, runId });
-      if (!result) throw new Error('The selected CI run does not check the current eligible PR.');
-      output(result);
-    } else {
-      const result = await candidate(api, repository, {
-        runId: String(eventRun?.id),
-        runAttempt: String(eventRun?.run_attempt),
-      });
-      if (result) output(result);
+  const api = githubApi(env, command);
+  if (inputs) {
+    const number = String(inputs.pr ?? '');
+    const runId = String(inputs.ci_run ?? '');
+    if (!idPattern.test(number) || !idPattern.test(runId)) {
+      throw new Error('Expected a PR number and the successful CI run ID.');
     }
-  } else if (operation === 'verify') {
-    const [number, revision, runId, runAttempt, artifactId] = args;
-    if (await verifyPreview(api, repository, { number, revision, runId, runAttempt, artifactId })) {
-      output({ publish: 'true' });
-    } else if (inputs) {
-      throw new Error(
-        'The checked Preview artifact or PR revision changed while awaiting publication.'
-      );
-    }
-  } else if (operation === 'closed') {
-    const [number] = args;
-    if (await closedPreview(api, number)) output({ closed: 'true' });
+    const result = await candidate(api, repository, { number, runId });
+    if (!result) throw new Error('The selected CI run does not check the current eligible PR.');
+    output(result);
   } else {
-    throw new Error('Expected resolve, verify or closed.');
+    const result = await candidate(api, repository, {
+      runId: String(eventRun?.id),
+      runAttempt: String(eventRun?.run_attempt),
+    });
+    if (result) output(result);
   }
 }
 

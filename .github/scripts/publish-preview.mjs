@@ -1,8 +1,13 @@
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { audiencePattern, issuerPattern, previewWorkerName } from '../../hosting-targets.ts';
+import {
+  audiencePattern,
+  issuerPattern,
+  previewWorkerName,
+  uuidPattern,
+} from '../../hosting-targets.ts';
 import { closedPreview, githubApi, verifyPreview } from './preview.mjs';
-import { command, gitSha, publisherEnvironment, versionIdPattern } from './release-command.mjs';
+import { command, gitSha, publisherEnvironment } from './release-command.mjs';
 import { d1 } from './release-data.mjs';
 import { validateBuildOutput } from './validate-build.mjs';
 
@@ -60,7 +65,7 @@ async function activeDeployment(api, preview) {
   const matches = records.filter(({ created_on }) => created_on === preview.deployed_on);
   const active = matches[0];
   const sha = active?.annotations?.['workers/commit_sha'];
-  if (matches.length !== 1 || !versionIdPattern.test(active?.id ?? '') || !gitSha.test(sha ?? '')) {
+  if (matches.length !== 1 || !uuidPattern.test(active?.id ?? '') || !gitSha.test(sha ?? '')) {
     throw new Error('Could not confirm one active Cloudflare Preview deployment and its Git SHA.');
   }
 
@@ -87,7 +92,7 @@ export async function retirePreview(number, env, { command: run = command, reque
   const cfEnv = publisherEnvironment(env);
   const api = cloudflare(cfEnv, request);
   const preview = await getPreview(api, name);
-  const { json } = githubApi(env, run);
+  const json = githubApi(env, run);
   if (!(await closedPreview(json, number))) return;
   if (preview) await retire(name, preview, api, run, cfEnv);
   await d1(env, request).preview(number, 'delete');
@@ -122,7 +127,7 @@ export async function publishPreview(
 
   const cfEnv = publisherEnvironment(env);
   const api = cloudflare(cfEnv, request);
-  const { json } = githubApi(env, run);
+  const json = githubApi(env, run);
   async function current() {
     const eligible = await verifyPreview(json, repository, {
       number,

@@ -1,14 +1,8 @@
 import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { productionTarget, productionWorkerName } from '../../hosting-targets.ts';
-import {
-  command,
-  githubEnvironment,
-  gitSha,
-  publisherEnvironment,
-  versionIdPattern,
-} from './release-command.mjs';
+import { productionTarget, productionWorkerName, uuidPattern } from '../../hosting-targets.ts';
+import { command, githubEnvironment, gitSha, publisherEnvironment } from './release-command.mjs';
 import { activateReleaseVersion, d1 } from './release-data.mjs';
 import { validateBuildOutput } from './validate-build.mjs';
 
@@ -30,14 +24,17 @@ function releaseTools(env, run) {
   const release = (args) => gh(['release', ...args, '--repo', env.GITHUB_REPOSITORY]);
   const cf = (args, cwd) => run('cf', args, { env: publisherEnvironment(env), cwd });
   const version = async (id) => {
-    if (!versionIdPattern.test(id ?? '')) throw new Error('Invalid Worker version ID.');
+    if (!uuidPattern.test(id ?? '')) throw new Error('Invalid Worker version ID.');
     const result = JSON.parse(
       await cf(['workers', 'versions', 'get', id, '--worker', productionWorkerName])
     );
-    const sha = result.annotations?.['workers/tag'];
-    if (result.id !== id || !gitSha.test(sha ?? ''))
-      throw new Error('Could not confirm the Worker version and Git SHA.');
-    return { id, sha };
+    if (result.id !== id) throw new Error('Could not confirm the Worker version.');
+    const db = result.env?.DB ?? result.bindings?.find((binding) => binding.name === 'DB');
+    return {
+      id,
+      sha: result.annotations?.['workers/tag'],
+      databaseId: db?.type === 'd1' ? (db.database_id ?? db.id) : undefined,
+    };
   };
   const activeVersion = async () => {
     const { deployments } = JSON.parse(
@@ -72,7 +69,7 @@ function validateRelease(release, tag, sha) {
 
 function validateCheckpoint(data) {
   if (
-    !versionIdPattern.test(data?.databaseId ?? '') ||
+    !uuidPattern.test(data?.databaseId ?? '') ||
     !/^[a-z0-9-]{12,128}$/i.test(data?.bookmark ?? '') ||
     !Number.isFinite(Date.parse(data?.capturedAt ?? ''))
   ) {
@@ -88,7 +85,7 @@ function validateMetadata(data, tag, sha, databaseId) {
     data?.tag !== tag ||
     data?.sha !== sha ||
     data?.worker !== productionWorkerName ||
-    !versionIdPattern.test(data?.versionId ?? '')
+    !uuidPattern.test(data?.versionId ?? '')
   ) {
     throw new Error('Release metadata does not identify the requested production Worker version.');
   }
@@ -159,8 +156,11 @@ export async function publish(artifact, env, { run = command, data = d1(env) } =
 
   if (!(await currentMain())) return;
   const databaseId = target.env.DB.id;
-  await data.initialize(databaseId);
   let active = await tools.activeVersion();
+  if (active.sha === sha && active.databaseId !== databaseId) {
+    throw new Error('The active release uses a different D1 database.');
+  }
+  await data.initialize(databaseId);
   if (active.sha !== sha) {
     await tools
       .cf(
@@ -180,7 +180,9 @@ export async function publish(artifact, env, { run = command, data = d1(env) } =
       )
       .catch(() => {});
     active = await tools.activeVersion();
-    if (active.sha !== sha) throw new Error('Could not confirm the checked production deployment.');
+  }
+  if (active.sha !== sha || active.databaseId !== databaseId) {
+    throw new Error('Could not confirm the checked production deployment and D1 binding.');
   }
 
   const captured = validateCheckpoint(await data.bookmark(databaseId));
@@ -209,7 +211,8 @@ export async function restore(
     sha,
     env.CLOUDFLARE_D1_DATABASE_ID
   );
-  if ((await tools.version(metadata.versionId)).sha !== sha) {
+  const target = await tools.version(metadata.versionId);
+  if (target.sha !== sha || target.databaseId !== metadata.databaseId) {
     throw new Error('The selected release does not match the retained Worker version.');
   }
 

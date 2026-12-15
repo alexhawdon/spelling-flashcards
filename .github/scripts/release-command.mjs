@@ -3,7 +3,6 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 export const gitSha = /^[0-9a-f]{40}$/;
-export const versionIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 const execute = promisify(execFile);
 const cf = fileURLToPath(new URL('../../node_modules/.bin/cf', import.meta.url));

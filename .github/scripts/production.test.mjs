@@ -70,12 +70,13 @@ async function artifact(t, change = () => {}) {
 function harness({
   main = sha,
   metadata,
-  draft = false,
+  initialVersion = oldVersionId,
+  databaseId = checkpoint.databaseId,
   failRewind = false,
   loseDeployResponse = false,
 } = {}) {
-  let active = oldVersionId;
-  let release = metadata ? { tagName: tag, targetCommitish: sha, isDraft: draft } : undefined;
+  let active = initialVersion;
+  let release = metadata ? { tagName: tag, targetCommitish: sha, isDraft: false } : undefined;
   const calls = [];
   const deps = {
     now: currentTime,
@@ -119,7 +120,8 @@ function harness({
         const id = args[3];
         return JSON.stringify({
           id,
-          annotations: { 'workers/tag': id === versionId ? sha : oldSha },
+          annotations: id === versionId ? { 'workers/tag': sha } : {},
+          env: id === versionId ? { DB: { type: 'd1', database_id: databaseId } } : {},
         });
       }
       assert.equal(args[0], 'deploy');
@@ -156,7 +158,7 @@ function harness({
   return { calls, deps };
 }
 
-test('drafts the release, activates the checked Worker, bookmarks it, and publishes', async (t) => {
+test('replaces an untagged Worker, bookmarks the checked deployment and publishes', async (t) => {
   const { calls, deps } = harness({ loseDeployResponse: true });
   const site = await artifact(t);
   assert.deepEqual(await publish(site, env, deps), recorded);
@@ -170,6 +172,12 @@ test('drafts the release, activates the checked Worker, bookmarks it, and publis
   ]);
   assert.deepEqual(await publish(site, env, deps), recorded);
   assert.equal(calls.filter((call) => call === 'bookmark').length, 1);
+});
+
+test('a retry cannot bookmark a database different from the live binding', async (t) => {
+  const { calls, deps } = harness({ initialVersion: versionId, databaseId: oldVersionId });
+  await assert.rejects(publish(await artifact(t), env, deps), /different D1 database/);
+  assert.deepEqual(calls, ['draft']);
 });
 
 test('rejects stale or invalid build artifacts before a draft or production upload', async (t) => {

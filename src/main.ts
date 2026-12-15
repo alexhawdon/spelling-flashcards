@@ -80,7 +80,6 @@ function mount(templateId: string) {
   error.setAttribute('role', 'alert');
   app.classList.remove('reveal-screen');
   header.hidden = false;
-  navigation.hidden = false;
   for (const [name, button] of Object.entries(navigationButtons)) {
     if (name === view) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
@@ -100,6 +99,21 @@ async function run(task: () => Promise<void>) {
   } finally {
     busy = false;
     for (const element of controls) element.disabled = false;
+  }
+}
+
+async function refreshAfterSaveError(error: unknown, draft = '') {
+  const message = 'The save could not be confirmed.';
+  try {
+    if (view === 'words') {
+      renderWords(await readSharedWords(), draft);
+      showError(`${message} Review the word list before trying again.`);
+    } else {
+      renderTurn(await readSharedTurn());
+      showError(`${message} The latest practice is shown.`);
+    }
+  } catch {
+    showError(errorMessage(error, `${message} Reopen this screen to check what was saved.`));
   }
 }
 
@@ -131,15 +145,7 @@ function renderWords(data: SharedWords, draft = '', focus = '#spelling') {
           );
         }
       } catch (error) {
-        const message = 'The save could not be confirmed.';
-        try {
-          renderWords(await readSharedWords(), draft);
-          showError(`${message} Review the word list before trying again.`);
-        } catch {
-          showError(
-            errorMessage(error, `${message} Reopen the word list to check what was saved.`)
-          );
-        }
+        await refreshAfterSaveError(error, draft);
       }
     });
 
@@ -204,13 +210,7 @@ function renderTurn(turn: SharedTurn, focus = 'h1') {
           showError('Practice changed on another device. The latest prompt is shown.');
         }
       } catch (error) {
-        const message = 'The save could not be confirmed.';
-        try {
-          renderTurn(await readSharedTurn());
-          showError(`${message} The latest practice is shown.`);
-        } catch {
-          showError(errorMessage(error, `${message} Reopen Practice to check what was saved.`));
-        }
+        await refreshAfterSaveError(error);
       }
     });
 
