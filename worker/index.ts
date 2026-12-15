@@ -26,11 +26,9 @@ function invalid(message: string) {
 }
 
 function wordAction(value: Record<string, unknown>, revision: string): WordAction | undefined {
-  const { kind, spelling, promptSentence } = value;
-  if (typeof spelling !== 'string') return;
-  if (kind === 'delete word') return { kind, revision, spelling };
-  if (kind === 'add word' && typeof promptSentence === 'string') {
-    return { kind, revision, spelling, promptSentence };
+  const { kind, spelling } = value;
+  if (typeof spelling === 'string' && (kind === 'add word' || kind === 'delete word')) {
+    return { kind, revision, spelling };
   }
 }
 

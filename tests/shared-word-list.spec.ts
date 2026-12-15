@@ -27,10 +27,11 @@ test('both parents can see additions and hard deletions, and spelling matches ar
   page,
   otherPage,
 }) => {
-  await addWord(page, '  Café  ', '  Have a cup of tea in the café.  ');
+  await expect(page.getByRole('textbox')).toHaveCount(1);
+  await addWord(page, '  Café  ');
   await addWord(page, 'cafe');
   await otherPage.reload();
-  await expect(otherPage.getByText('Have a cup of tea in the café.')).toBeVisible();
+  await expect(otherPage.getByText('Café', { exact: true })).toBeVisible();
   await addWord(otherPage, ' Café ');
   await expect(otherPage.getByText('That spelling is already on your word list.')).toBeVisible();
   await otherPage.getByRole('button', { name: 'Delete Café', exact: true }).click();
@@ -48,18 +49,12 @@ test('a stale word save refreshes the list and keeps the add draft', async ({
 }) => {
   await addWord(page, 'through');
   await otherPage.getByRole('textbox', { name: 'Spelling' }).fill('thought');
-  await otherPage
-    .getByRole('textbox', { name: /Prompt sentence/ })
-    .fill('I thought you were here.');
   await otherPage.getByRole('button', { name: 'Add word' }).click();
   await expect(
     otherPage.getByText('Practice changed on another device.', { exact: false })
   ).toBeVisible();
   await expect(otherPage.getByRole('button', { name: 'Delete through' })).toBeVisible();
   await expect(otherPage.getByRole('textbox', { name: 'Spelling' })).toHaveValue('thought');
-  await expect(otherPage.getByRole('textbox', { name: /Prompt sentence/ })).toHaveValue(
-    'I thought you were here.'
-  );
   await otherPage.getByRole('button', { name: 'Add word' }).click();
   await expect(otherPage.getByRole('button', { name: 'Delete thought' })).toBeVisible();
 });
@@ -92,12 +87,12 @@ test('the word list follows practice order and re-adding clears the schedule', a
   await expect(words.getByRole('strong')).toHaveText(['thought', 'through']);
   const thought = words.getByRole('listitem').filter({ hasText: 'thought' });
   const through = words.getByRole('listitem').filter({ hasText: 'through' });
-  await expect(thought.getByText('Mastery · Not started')).toBeVisible();
-  await expect(through.getByText('Mastery · Developing', { exact: true })).toBeVisible();
+  await expect(thought.getByText('Not started', { exact: true })).toBeVisible();
+  await expect(through.getByText('Developing', { exact: true })).toBeVisible();
   await through.getByRole('button', { name: 'Delete through' }).click();
   await expect(through).toHaveCount(0);
   await addWord(otherPage, 'through');
-  await expect(through.getByText('Mastery · Not started')).toBeVisible();
+  await expect(through.getByText('Not started')).toBeVisible();
   await otherPage.getByRole('button', { name: 'Practice', exact: true }).click();
   await otherPage.getByRole('button', { name: 'Incorrect', exact: true }).click();
   await expect(otherPage.getByRole('heading', { name: 'through' })).toBeVisible();
@@ -119,7 +114,7 @@ test('a word marked only incorrect shows Just starting', async ({ page, otherPag
 
   await otherPage.reload();
   const word = otherPage.getByRole('listitem').filter({ hasText: 'through' });
-  await expect(word.getByText('Mastery · Just starting', { exact: true })).toBeVisible();
+  await expect(word.getByText('Just starting', { exact: true })).toBeVisible();
   await expect(word.getByText(/Estimated recall/)).toHaveCount(0);
 });
 
@@ -133,15 +128,15 @@ test('mastery follows stability through a missed review and an immediate success
   await mark(page, 'Correct');
   await mark(page, 'Correct');
   await otherPage.reload();
-  await expect(word.getByText('Mastery · Developing')).toBeVisible();
+  await expect(word.getByText('Developing')).toBeVisible();
 
   await mark(page, 'Incorrect');
   await otherPage.reload();
-  await expect(word.getByText('Mastery · Just starting')).toBeVisible();
+  await expect(word.getByText('Just starting')).toBeVisible();
 
   await mark(page, 'Correct');
   await otherPage.reload();
-  await expect(word.getByText('Mastery · Just starting')).toBeVisible();
+  await expect(word.getByText('Just starting')).toBeVisible();
 });
 
 base('mastery uses fractional days and includes each lower boundary', () => {

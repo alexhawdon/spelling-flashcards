@@ -8,10 +8,6 @@ Parents use Spelling Flashcards to practise spelling with children and track the
 
 A written spelling the parent adds for the child to practise, with capitalisation and accents distinguishing spellings. Past **Attempts** stay associated with the spelling the child was asked to spell.
 
-**Prompt sentence**
-
-An optional sentence the parent can read aloud to make clear which **Word** the child should spell.
-
 **Word list**
 
 The collection of **Words** a parent makes available for spelling practice.

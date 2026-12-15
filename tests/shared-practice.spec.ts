@@ -29,13 +29,12 @@ test('practice keeps showing prompts and the header reports when reviews are cau
   page,
 }) => {
   const caughtUp = page.getByRole('status').filter({ hasText: 'All caught up' });
-  await addWord(page, 'through', 'Walk through the gate.');
+  await addWord(page, 'through');
   await addWord(page, 'thought');
   await page.getByRole('button', { name: 'Practice', exact: true }).click();
 
   await expect(caughtUp).toBeHidden();
   await expect(page.getByRole('heading', { name: 'through' })).toBeVisible();
-  await expect(page.getByText('Walk through the gate.')).toBeVisible();
   await page.getByRole('button', { name: 'Show', exact: true }).click();
   await page.getByRole('button', { name: 'through', exact: true }).click();
   await page.getByRole('button', { name: 'Correct', exact: true }).click();

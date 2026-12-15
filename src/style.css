@@ -190,11 +190,6 @@ label {
   font-weight: 650;
 }
 
-.optional {
-  color: #4c5674;
-  font-weight: 400;
-}
-
 input {
   width: 100%;
   padding-inline: 0.7rem;
@@ -202,7 +197,6 @@ input {
   background: #fff;
 }
 
-.word-form label[for="prompt-sentence"],
 .word-form button[type="submit"] {
   margin-top: 0.5rem;
 }
@@ -306,10 +300,6 @@ input {
 .reveal-screen .error:not(:empty) {
   padding: 0 1rem 1rem;
   text-align: center;
-}
-
-.practice-detail {
-  overflow-wrap: anywhere;
 }
 
 .practice-actions {

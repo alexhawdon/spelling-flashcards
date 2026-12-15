@@ -4,7 +4,6 @@ export const actionsPath = '/api/practice/actions';
 
 export type SharedWord = {
   spelling: string;
-  promptSentence: string;
 };
 
 export type Mastery =
@@ -27,10 +26,10 @@ export interface SharedTurn {
   nextReviewAt: string | null;
 }
 
-export type WordAction = { revision: string } & (
-  | ({ kind: 'add word' } & SharedWord)
-  | { kind: 'delete word'; spelling: string }
-);
+export type WordAction = SharedWord & {
+  revision: string;
+  kind: 'add word' | 'delete word';
+};
 
 export interface PracticeAction {
   kind: 'mark';

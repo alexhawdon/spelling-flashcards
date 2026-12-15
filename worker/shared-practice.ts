@@ -85,7 +85,7 @@ export class SharedPractice extends DurableObject<PracticeBindings> {
     const time = now.toISOString();
     const rows = this.ctx.storage.sql
       .exec<StoredWord>(
-        `SELECT spelling, promptSentence, card, due FROM words
+        `SELECT spelling, card, due FROM words
          ORDER BY CASE WHEN due <= ? THEN 0 WHEN due IS NULL THEN 1 ELSE 2 END,
            due, addedAt, spelling`,
         time
@@ -95,9 +95,8 @@ export class SharedPractice extends DurableObject<PracticeBindings> {
     if (firstDue && firstDue > time) this.avoidImmediateRepeat(rows);
     return {
       revision: this.revision(),
-      words: rows.map(({ spelling, promptSentence, card }) => ({
+      words: rows.map(({ spelling, card }) => ({
         spelling,
-        promptSentence,
         mastery: wordMastery(card ? readCard(card) : null),
       })),
       nextReviewAt: firstDue && firstDue > time ? firstDue : null,
@@ -111,7 +110,7 @@ export class SharedPractice extends DurableObject<PracticeBindings> {
     const time = now.toISOString();
     const due = sql
       .exec<SharedWord>(
-        'SELECT spelling, promptSentence FROM words WHERE due <= ? ORDER BY due, addedAt, spelling LIMIT 1',
+        'SELECT spelling FROM words WHERE due <= ? ORDER BY due, addedAt, spelling LIMIT 1',
         time
       )
       .toArray()[0];
@@ -119,14 +118,14 @@ export class SharedPractice extends DurableObject<PracticeBindings> {
       due ??
       sql
         .exec<SharedWord>(
-          'SELECT spelling, promptSentence FROM words WHERE due IS NULL ORDER BY addedAt, spelling LIMIT 1'
+          'SELECT spelling FROM words WHERE due IS NULL ORDER BY addedAt, spelling LIMIT 1'
         )
         .toArray()[0];
     if (ready) return { revision, prompt: ready, nextReviewAt: null };
 
     const upcoming = sql
       .exec<SharedWord & { due: string }>(
-        'SELECT spelling, promptSentence, due FROM words WHERE due > ? ORDER BY due, addedAt, spelling LIMIT 2',
+        'SELECT spelling, due FROM words WHERE due > ? ORDER BY due, addedAt, spelling LIMIT 2',
         time
       )
       .toArray();
@@ -135,7 +134,7 @@ export class SharedPractice extends DurableObject<PracticeBindings> {
     const next = upcoming[0];
     return {
       revision,
-      prompt: next ? { spelling: next.spelling, promptSentence: next.promptSentence } : null,
+      prompt: next ? { spelling: next.spelling } : null,
       nextReviewAt,
     };
   }
@@ -163,10 +162,9 @@ export class SharedPractice extends DurableObject<PracticeBindings> {
         if (!spelling) return { status: 'invalid', message: 'Enter a spelling.' };
         const inserted = sql
           .exec(
-            `INSERT INTO words (spelling, promptSentence, addedAt) VALUES (?, ?, ?)
+            `INSERT INTO words (spelling, promptSentence, addedAt) VALUES (?, '', ?)
              ON CONFLICT(spelling) DO NOTHING RETURNING spelling`,
             spelling,
-            action.promptSentence.trim(),
             new Date().toISOString()
           )
           .toArray();

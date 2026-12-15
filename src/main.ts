@@ -103,22 +103,17 @@ async function run(task: () => Promise<void>) {
   }
 }
 
-function renderWords(data: SharedWords, draft?: SharedWord, focus = '#spelling') {
+function renderWords(data: SharedWords, draft = '', focus = '#spelling') {
   mount('#word-list-view');
   showReviewStatus(data.nextReviewAt);
 
   const spelling = find<HTMLInputElement>('#spelling');
-  const sentence = find<HTMLInputElement>('#prompt-sentence');
   const wordError = find('#spelling-error');
-  if (draft) {
-    spelling.value = draft.spelling;
-    sentence.value = draft.promptSentence;
-  }
-  const readDraft = () => ({ spelling: spelling.value, promptSentence: sentence.value });
+  spelling.value = draft;
   const save = (action: WordAction) =>
     void run(async () => {
       showError('');
-      const draft = readDraft();
+      const draft = spelling.value;
       try {
         const result = await saveSharedWord(action);
         if (result.status === 'invalid') {
@@ -150,7 +145,7 @@ function renderWords(data: SharedWords, draft?: SharedWord, focus = '#spelling')
 
   find('form').addEventListener('submit', (event) => {
     event.preventDefault();
-    save({ kind: 'add word', revision: data.revision, ...readDraft() });
+    save({ kind: 'add word', revision: data.revision, spelling: spelling.value });
   });
   spelling.addEventListener('input', () => {
     wordError.textContent = '';
@@ -167,16 +162,10 @@ function renderWords(data: SharedWords, draft?: SharedWord, focus = '#spelling')
     name.className = 'spelling';
     name.textContent = word.spelling;
     details.append(name);
-    if (word.promptSentence) {
-      const prompt = document.createElement('p');
-      prompt.className = 'muted';
-      prompt.textContent = word.promptSentence;
-      details.append(prompt);
-    }
     const mastery = document.createElement('p');
     mastery.className = 'mastery';
     mastery.dataset.mastery = word.mastery;
-    mastery.textContent = `Mastery · ${word.mastery}`;
+    mastery.textContent = word.mastery;
     details.append(mastery);
     const remove = document.createElement('button');
     remove.type = 'button';
@@ -226,11 +215,6 @@ function renderTurn(turn: SharedTurn, focus = 'h1') {
     });
 
   if (prompt) {
-    const detail = find('#practice-detail');
-    if (prompt.promptSentence) {
-      detail.textContent = prompt.promptSentence;
-      detail.hidden = false;
-    }
     find('#practice-actions').hidden = false;
     find('#reveal').addEventListener('click', () => renderReveal(turn, prompt));
     for (const outcome of ['correct', 'incorrect'] as const) {
