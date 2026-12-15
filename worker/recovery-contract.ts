@@ -40,7 +40,7 @@ export interface RecoveryInspection {
     removed: boolean;
     reviewCard: Record<string, unknown> | null;
   } | null;
-  attempts: (SharedAttempt & { sessionId: string; review: boolean })[];
+  attempts: (SharedAttempt & { review: boolean })[];
   nextBefore: number | null;
 }
 

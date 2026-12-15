@@ -1,36 +1,4 @@
-import type {
-  SharedProgressPage,
-  SharedReviewWeek,
-  SharedSessionSummary,
-} from '../src/shared-practice-contract';
-
-export interface SessionHistoryCursor {
-  startedAt: string;
-  id: string;
-}
-
-export function sessionHistoryPage(
-  sql: SqlStorage,
-  before: SessionHistoryCursor | null
-): SharedProgressPage<SharedSessionSummary> {
-  const pageSize = 12;
-  const rows = sql
-    .exec<SharedSessionSummary & { id: string }>(
-      `SELECT id, startedAt, correct, total FROM completed_sessions
-       ${before ? 'WHERE (startedAt, id) < (?, ?)' : ''}
-       ORDER BY startedAt DESC, id DESC LIMIT ?`,
-      ...(before ? [before.startedAt, before.id] : []),
-      pageSize + 1
-    )
-    .toArray();
-  const hasOlder = rows.length > pageSize;
-  if (hasOlder) rows.pop();
-  const last = rows.at(-1);
-  return {
-    items: rows.map(({ startedAt, correct, total }) => ({ startedAt, correct, total })),
-    nextBefore: hasOlder && last ? `${last.startedAt}|${last.id}` : null,
-  };
-}
+import type { SharedProgressPage, SharedReviewWeek } from '../src/shared-practice-contract.ts';
 
 function localClock(instant: number, calendar: Intl.DateTimeFormat) {
   const { year, month, day, hour, minute, second } = Object.fromEntries(

@@ -1,6 +1,6 @@
 # Spelling Flashcards
 
-Two parents can take turns practising spelling with the same child. The shared Worker saves the Word list, review schedule, Attempts, and unfinished Session in a SQLite-backed Durable Object. At the shared launch, both parents start with the same empty practice. Existing browser-local practice stays in IndexedDB.
+Two parents can take turns practising spelling with the same child. The shared Worker saves the Word list, review schedule, and Attempts in a SQLite-backed Durable Object. At the shared launch, both parents start with the same empty practice. Existing browser-local practice stays in IndexedDB.
 
 ## Setup
 
@@ -48,11 +48,12 @@ Dependabot opens weekly npm and GitHub Actions update PRs. Routine releases have
 
 | File | Responsibility |
 | --- | --- |
-| [`src/main.ts`](src/main.ts) | Render the screens and handle user actions. |
+| [`src/shared-app.ts`](src/shared-app.ts) | Render the shared practice screens and handle user actions. |
+| [`src/legacy-app.ts`](src/legacy-app.ts) | Render the browser-local app. |
 | [`src/practice.ts`](src/practice.ts) | Word lists, sessions, attempts, and review scheduling. |
 | [`src/progress.ts`](src/progress.ts) | Weekly review accuracy. |
 | [`src/shared-practice.ts`](src/shared-practice.ts) | Read shared practice and submit revision-checked actions. |
 | [`worker/shared-practice.ts`](worker/shared-practice.ts) | Apply shared practice changes in SQLite and serve bounded reads. |
 | [`src/storage.ts`](src/storage.ts) | Read and save legacy browser-local practice in IndexedDB. |
 
-See the [glossary](GLOSSARY.md) for product terms, the [shared SQLite storage decision](docs/adr/0002-share-practice-in-a-sqlite-durable-object.md) for the persistence design, and the [private Cloudflare hosting runbook](docs/cloudflare-hosting.md) for setup, verification, and recovery.
+See the [glossary](GLOSSARY.md) for product terms, the [shared SQLite storage decision](docs/adr/0002-share-practice-in-a-sqlite-durable-object.md) for the persistence design, the [continuous practice decision](docs/adr/0003-continuous-shared-practice.md), and the [private Cloudflare hosting runbook](docs/cloudflare-hosting.md) for setup, verification, and recovery.

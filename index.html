@@ -63,7 +63,8 @@
         <ol id="review-weeks" class="progress-list" role="list"></ol>
         <button id="older-review-weeks" class="secondary" type="button" hidden>Show older weeks</button>
       </section>
-      <section class="panel progress-panel" aria-labelledby="session-history-heading">
+      <p id="empty-reviews" class="muted" hidden>Practise a review word to see your progress.</p>
+      <section id="session-history-panel" class="panel progress-panel" aria-labelledby="session-history-heading">
         <h2 id="session-history-heading" tabindex="-1">Session history</h2>
         <p id="no-completed-sessions" class="muted">No completed sessions yet.</p>
         <ol id="session-history" class="progress-list" role="list" hidden></ol>
@@ -85,6 +86,7 @@
         <p id="next-review" class="muted" hidden>Next review <time></time></p>
       </section>
       <div class="session-actions">
+        <button id="keep-practising" class="primary" type="button" hidden>Keep practising</button>
         <button id="finish" class="secondary" type="button">Finish session</button>
         <button id="undo" class="secondary" type="button" hidden>Undo</button>
         <button id="fullscreen" class="secondary" type="button" hidden>Full screen</button>

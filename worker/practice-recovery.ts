@@ -34,25 +34,24 @@ async function readReturnRecord(kv: KVNamespace, runId: string, objectId: string
 
 function inspectWord(sql: SqlStorage, spelling: string, before: number | null): RecoveryInspection {
   const stored = sql
-    .exec<{ promptSentence: string; addedAt: string; removed: number; card: string | null }>(
-      'SELECT promptSentence, addedAt, removed, card FROM words WHERE spelling = ?',
+    .exec<{ promptSentence: string; addedAt: string; card: string | null }>(
+      'SELECT promptSentence, addedAt, card FROM words WHERE spelling = ?',
       spelling
     )
     .toArray()[0];
 
-  // Schema 3 has no spelling index. Seek through a fixed window of row IDs
+  // Attempts have no spelling index. Seek through a fixed window of row IDs
   // and return only matches, including older Attempts of a removed spelling.
   const attempts = sql
     .exec<{
       rowid: number;
       id: string;
-      sessionId: string;
       spelling: string;
       correct: number;
       markedAt: string;
       review: number;
     }>(
-      `SELECT rowid, id, sessionId, spelling, correct, markedAt, review FROM attempts
+      `SELECT rowid, id, spelling, correct, markedAt, review FROM attempts
        ${before === null ? '' : 'WHERE rowid < ?'} ORDER BY rowid DESC LIMIT 65`,
       ...(before === null ? [] : [before])
     )
@@ -66,15 +65,14 @@ function inspectWord(sql: SqlStorage, spelling: string, before: number | null): 
       ? {
           promptSentence: stored.promptSentence,
           addedAt: stored.addedAt,
-          removed: Boolean(stored.removed),
+          removed: false,
           reviewCard: stored.card === null ? null : JSON.parse(stored.card),
         }
       : null,
     attempts: attempts
       .filter((attempt) => attempt.spelling === spelling)
-      .map(({ id, sessionId, markedAt, correct, review }) => ({
+      .map(({ id, markedAt, correct, review }) => ({
         id,
-        sessionId,
         spelling,
         markedAt,
         correct: Boolean(correct),
@@ -221,6 +219,7 @@ export class PracticeRecovery {
       storage.transactionSync(() => {
         if (storage.kv.get(runKey) === command.runId && writeGeneration(storage)) return;
         storage.kv.put(generationKey, crypto.randomUUID());
+        storage.kv.put('revision', crypto.randomUUID());
         storage.kv.put(runKey, command.runId);
       });
       return { status: 'finalized' };

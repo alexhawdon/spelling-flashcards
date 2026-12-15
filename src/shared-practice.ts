@@ -1,72 +1,60 @@
 import {
-  type SharedAction,
-  type SharedActionResult,
-  type SharedPracticeView,
+  type PracticeAction,
+  type SaveResult,
   type SharedProgressPage,
   type SharedReviewWeek,
-  type SharedSessionSummary,
+  type SharedTurn,
+  type SharedWords,
+  type WordAction,
   actionsPath,
   practicePath,
-  sessionHistoryPath,
   weeklyReviewsPath,
+  wordsPath,
 } from './shared-practice-contract';
 
 export class SignInRequired extends Error {}
 export class PracticeForbidden extends Error {}
 
-async function requestPractice(path: string, options?: RequestInit) {
+async function requestPractice<Result>(path: string, action?: WordAction | PracticeAction) {
+  const options = action
+    ? {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(action),
+      }
+    : undefined;
   const response = await fetch(path, { ...options, redirect: 'manual' });
-  if (response.type === 'opaqueredirect' || response.status === 401) {
-    throw new SignInRequired();
-  }
+  if (response.type === 'opaqueredirect' || response.status === 401) throw new SignInRequired();
   if (response.status === 403) throw new PracticeForbidden();
+  if (!response.ok && (!action || ![400, 409].includes(response.status))) {
+    throw new Error('Shared practice request failed.');
+  }
   if (!response.headers.get('Content-Type')?.includes('application/json')) {
     throw new Error('Shared practice returned an unreadable response.');
   }
-  return response;
+  return response.json() as Promise<Result>;
 }
 
-export async function readSharedPractice(): Promise<SharedPracticeView> {
-  const response = await requestPractice(practicePath);
-  if (!response.ok) throw new Error('Shared practice could not be read.');
-  return response.json();
+export function readSharedWords() {
+  return requestPractice<SharedWords>(wordsPath);
 }
 
-async function readProgressPage<Item>(path: string, query: Record<string, string>) {
-  const response = await requestPractice(`${path}?${new URLSearchParams(query)}`);
-  if (!response.ok) throw new Error('Progress could not be read.');
-  return response.json() as Promise<SharedProgressPage<Item>>;
-}
-
-export function readSharedSessionHistory(before: string | null) {
-  return readProgressPage<SharedSessionSummary>(sessionHistoryPath, before ? { before } : {});
+export function readSharedTurn(keepPractising = false) {
+  return requestPractice<SharedTurn>(keepPractising ? `${practicePath}?early=1` : practicePath);
 }
 
 export function readSharedWeeklyReviews(before: string | null) {
-  const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return readProgressPage<SharedReviewWeek>(weeklyReviewsPath, {
-    timeZone,
+  const query = new URLSearchParams({
+    timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
     ...(before ? { before } : {}),
   });
+  return requestPractice<SharedProgressPage<SharedReviewWeek>>(`${weeklyReviewsPath}?${query}`);
 }
 
-export async function saveSharedAction(action: SharedAction): Promise<SharedActionResult> {
-  const response = await requestPractice(actionsPath, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(action),
-  });
-  if (
-    !response.ok &&
-    response.status !== 400 &&
-    response.status !== 409 &&
-    response.status !== 503
-  ) {
-    throw new Error('The practice save could not be confirmed.');
-  }
-  const result: SharedActionResult = await response.json();
-  if (response.status === 503 && result.status !== 'paused') {
-    throw new Error('The practice save could not be confirmed.');
-  }
-  return result;
+export function saveSharedWord(action: WordAction) {
+  return requestPractice<SaveResult<SharedWords>>(wordsPath, action);
+}
+
+export function saveSharedMark(action: PracticeAction) {
+  return requestPractice<SaveResult<SharedTurn>>(actionsPath, action);
 }

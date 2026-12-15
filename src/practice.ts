@@ -209,6 +209,11 @@ export function setPromptStep(practice: Practice, name: 'prompt' | 'reveal'): Pr
   return { ...practice, session: { ...session, step: { ...session.step, name } } };
 }
 
+export function scheduleReview(card: Card | null, correct: boolean, now: Date): Card {
+  return scheduler.next(card ?? createEmptyCard(now), now, correct ? Rating.Good : Rating.Again)
+    .card;
+}
+
 export function markAttempt(
   practice: Practice,
   outcome: 'correct' | 'incorrect',
@@ -223,8 +228,7 @@ export function markAttempt(
     return practice;
 
   const correct = outcome === 'correct';
-  const rating = correct ? Rating.Good : Rating.Again;
-  const { card } = scheduler.next(word.card ?? createEmptyCard(now), now, rating);
+  const card = scheduleReview(word.card, correct, now);
   const words = practice.words.map((entry) => (entry === word ? { ...word, card } : entry));
   const attempts = [...session.attempts, { spelling, correct, markedAt: now }];
 

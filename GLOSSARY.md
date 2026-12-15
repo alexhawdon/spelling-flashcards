@@ -18,11 +18,11 @@ The collection of **Words** a parent makes available for spelling practice.
 
 **Removed word**
 
-A **Word** taken out of the **Word list**. Its past **Attempts** and review schedule are available if the parent adds it back.
+A **Word** taken out of the **Word list**. Shared practice deletes its review schedule and keeps its past **Attempts**. The browser-local list also keeps its schedule.
 
 **New word**
 
-A **Word** on the **Word list** with no marked **Attempts**.
+A **Word** on the **Word list** awaiting its first mark since it was added.
 
 **Due word**
 
@@ -30,11 +30,11 @@ A previously practised **Word** on the **Word list** whose next review time has 
 
 **Recent word**
 
-A **Word** added within the past seven days. Recent words get priority in a **Session** when they are new or due.
+A **Word** added within the past seven days. The browser-local app gives recent words priority in a **Session** when they are new or due.
 
 **Session**
 
-A period of spelling practice in which a parent prompts a child with one word at a time. The parent can end a session at any point.
+In the browser-local app, a period of spelling practice that a parent can end at any time.
 
 **Unfinished session**
 
@@ -42,8 +42,12 @@ A **Session** the parent can resume after leaving the app. It may contain marked
 
 **Attempt**
 
-A child's response to one prompted **Word** in a **Session**. It enters practice history when the parent marks it correct or incorrect.
+A child's response to one prompted **Word**. It enters practice history when the parent marks it correct or incorrect.
 
 **Review attempt**
 
-A marked **Attempt** on a **Word** with at least one earlier marked **Attempt** for the same spelling.
+A marked **Attempt** on a **Word** that already has a review schedule.
+
+**Caught up**
+
+The state of shared practice when there are no **New words** or **Due words**. A parent can keep practising with an early review.

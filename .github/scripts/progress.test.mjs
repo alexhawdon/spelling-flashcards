@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { initializePracticeSchema } from '../../worker/practice-schema.ts';
-import { sessionHistoryPage, weeklyReviewPage } from '../../worker/progress.ts';
+import { weeklyReviewPage } from '../../worker/progress.ts';
 
 test('actual Progress queries use bounded indexed pages with years of practice', (t) => {
   const database = new DatabaseSync(':memory:');
@@ -21,51 +21,32 @@ test('actual Progress queries use bounded indexed pages with years of practice',
   };
   const metadata = new Map();
   initializePracticeSchema({
-    kv: { get: metadata.get.bind(metadata), put: metadata.set.bind(metadata) },
+    kv: {
+      get: metadata.get.bind(metadata),
+      put: metadata.set.bind(metadata),
+      delete: metadata.delete.bind(metadata),
+    },
     sql,
     transactionSync: (migrate) => migrate(),
   });
 
   const start = Date.UTC(2016, 0, 4);
   const day = 86_400_000;
-  const insertSession = database.prepare(
-    'INSERT INTO completed_sessions (id, startedAt, correct, total) VALUES (?, ?, ?, ?)'
-  );
   const insertAttempt = database.prepare(
-    'INSERT INTO attempts (id, sessionId, spelling, correct, markedAt, review) VALUES (?, ?, ?, ?, ?, ?)'
+    'INSERT INTO attempts (id, spelling, correct, markedAt, review) VALUES (?, ?, ?, ?, ?)'
   );
   for (let i = 0; i < 4000; i++) {
     const at = new Date(start + Math.floor(i / 2) * day).toISOString();
-    insertSession.run(`session-${String(i).padStart(4, '0')}`, at, i % 5, 5);
-    insertAttempt.run(`first-${i}`, `session-${i}`, `unique spelling ${i}`, 0, at, 0);
+    insertAttempt.run(`first-${i}`, `unique spelling ${i}`, 0, at, 0);
   }
   for (let week = 0; week < 120; week++) {
     const monday = start + week * 28 * day;
     for (let i = 0; i < 24; i++) {
       const at = new Date(monday + day + i * 60000).toISOString();
-      insertAttempt.run(`review-${week}-${i}`, 'synthetic-session', `word ${i}`, i % 2, at, 1);
+      insertAttempt.run(`review-${week}-${i}`, `word ${i}`, i % 2, at, 1);
     }
   }
 
-  const sessions = sessionHistoryPage(sql, null);
-  const [startedAt, id] = sessions.nextBefore.split('|');
-  const older = sessionHistoryPage(sql, { startedAt, id });
-  assert.equal(sessions.items.length, 12);
-  assert.equal(older.items.length, 12);
-  assert.equal(queries[0].rows.at(-1).id, queries[1].rows[0].id);
-  assert.ok(older.nextBefore);
-  assert.ok(
-    queries.every(
-      ({ plan, rows, query }) =>
-        /USING (?:COVERING )?INDEX completed_sessions_started/.test(plan) &&
-        !plan.includes('TEMP B-TREE') &&
-        /LIMIT \?$/.test(query) &&
-        rows.length === 13
-    )
-  );
-  assert.match(queries[1].plan, /^SEARCH completed_sessions/);
-
-  queries.length = 0;
   const reviews = weeklyReviewPage(sql, 'Europe/London', null);
   const olderReviews = weeklyReviewPage(sql, 'Europe/London', reviews.nextBefore);
   assert.equal(reviews.items.length, 8);
@@ -87,4 +68,73 @@ test('actual Progress queries use bounded indexed pages with years of practice',
       if (args.length) assert.match(plan, /^SEARCH attempts /);
     }
   }
+});
+
+test('continuous practice migration preserves active schedules and past Attempts', (t) => {
+  const database = new DatabaseSync(':memory:');
+  t.after(() => database.close());
+  const metadata = new Map([
+    ['schemaVersion', 3],
+    ['session', { id: 'old-session' }],
+    ['revision', 'before-migration'],
+  ]);
+  const due = '2026-12-18T12:00:00.000Z';
+  database.exec(`
+    CREATE TABLE words (
+      spelling TEXT PRIMARY KEY, promptSentence TEXT NOT NULL, addedAt TEXT NOT NULL,
+      card TEXT, removed INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    CREATE TABLE attempts (
+      id TEXT PRIMARY KEY, sessionId TEXT NOT NULL, spelling TEXT NOT NULL,
+      correct INTEGER NOT NULL, markedAt TEXT NOT NULL, review INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX attempts_session ON attempts(sessionId);
+    CREATE INDEX review_attempts_marked ON attempts(markedAt, correct) WHERE review = 1;
+    CREATE TABLE completed_sessions (id TEXT PRIMARY KEY);
+    CREATE TABLE accepted_actions (id TEXT PRIMARY KEY);
+    INSERT INTO words VALUES
+      ('active', '', '2026-12-15', '{"due":"${due}"}', 0),
+      ('removed', '', '2026-12-15', '{"due":"${due}"}', 1),
+      ('new', '', '2026-12-15', NULL, 0);
+    INSERT INTO attempts VALUES ('attempt', 'old-session', 'removed', 1, '${due}', 1);
+  `);
+  const storage = {
+    kv: {
+      get: metadata.get.bind(metadata),
+      put: metadata.set.bind(metadata),
+      delete: metadata.delete.bind(metadata),
+    },
+    sql: { exec: database.exec.bind(database) },
+    transactionSync(migrate) {
+      database.exec('BEGIN');
+      migrate();
+      database.exec('COMMIT');
+    },
+  };
+
+  initializePracticeSchema(storage);
+  const revision = metadata.get('revision');
+  initializePracticeSchema(storage);
+  assert.equal(metadata.get('revision'), revision);
+  assert.notEqual(revision, 'before-migration');
+  assert.equal(metadata.has('session'), false);
+  assert.deepEqual(
+    database
+      .prepare('SELECT spelling, due FROM words ORDER BY spelling')
+      .all()
+      .map((row) => ({ ...row })),
+    [
+      { spelling: 'active', due },
+      { spelling: 'new', due: null },
+    ]
+  );
+  assert.equal(database.prepare('SELECT spelling FROM attempts').get().spelling, 'removed');
+  assert.match(
+    database
+      .prepare(
+        'EXPLAIN QUERY PLAN SELECT spelling FROM words WHERE due <= ? ORDER BY due, addedAt, spelling LIMIT 1'
+      )
+      .get(due).detail,
+    /SEARCH words USING COVERING INDEX words_due/
+  );
 });
