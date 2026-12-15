@@ -2,6 +2,9 @@ name: Production release
 
 on:
   workflow_call:
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: true
     inputs:
       checked-sha:
         type: string
