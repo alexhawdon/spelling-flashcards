@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+
+# Exercise the preview validator without requiring a hosted Access application.
+export ACCESS_ISSUER=https://spelling-local.cloudflareaccess.com
+export ACCESS_AUDIENCE=0000000000000000000000000000000000000000000000000000000000000000
+npm run build
+node .github/scripts/validate-build.mjs . preview workspace

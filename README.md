@@ -13,13 +13,16 @@ asdf plugin add nodejs https://github.com/asdf-vm/asdf-nodejs.git
 
 `./bin/setup` installs the Node.js version from `.tool-versions`, dependencies from the lockfile, and Playwright browsers. Run it again after a Node.js or Playwright version update. If Playwright reports missing system libraries, run `npm exec --no -- playwright install-deps chromium webkit`.
 
+Setup enables the versioned Git hooks in `.githooks/` unless you already use other hooks. Pre-commit runs `npm run check` on the staged files. Pre-push runs `npm run verify` for each outgoing branch tip. Both use an isolated checkout and the installed dependencies, so unstaged edits stay out of the checks. If you manage your own hooks, call the corresponding project hooks and forward Git's standard input to pre-push.
+
 ## Development
 
 | Command | What it does |
 | --- | --- |
 | `npm run dev` | Build and run the app at `http://127.0.0.1:4174/` with a local test identity and persistent local D1 storage. |
 | `npm run format` | Format the files covered by Biome. |
-| `npm run check` | Check formatting, lint and types, then build the shared Worker and assets. |
+| `npm run check` | Check formatting, lint and types, run hosting tests, then build and validate the preview Worker and static assets using local Access placeholders. |
+| `npm run verify` | Run `npm run check`, then run the browser suite against the same build. |
 | `npm test` | Build and run the browser suite in Chromium and WebKit with mobile emulation. |
 | `npm run test:hosting` | Verify build artifacts, preview publishing, and release recovery orchestration. |
 
