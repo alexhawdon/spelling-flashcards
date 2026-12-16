@@ -32,7 +32,16 @@ For phone testing over WSL, see the [dev server guide](.agents/skills/dev-server
 
 Open a PR from a feature branch. GitHub Actions runs project checks, hosting tests, and the browser suite. The maintainer reviews the diff and decides when to merge. See [agent instructions](AGENTS.md) for the handoff.
 
-GitHub runs CodeQL separately from CI. Pin each action in repository workflows to a full commit SHA and include the release tag in a comment for review. Dependabot opens weekly npm and GitHub Actions update PRs. Routine releases have a seven-day cooldown, and npm applies the same minimum release age for new dependency resolutions.
+GitHub runs CodeQL separately from CI. Pin each action in repository workflows to a full commit SHA and include the release tag in a comment for review. Dependabot checks weekly with a seven-day cooldown for routine updates. npm applies the same minimum release age to new resolutions.
+
+### Automated dependency updates
+
+The [merge workflow](.github/workflows/dependabot.yml) checks Dependabot npm PRs after successful CI and retries daily. It can squash one eligible PR per run. The usual production checks, release and rollback process apply. Set the repository Actions variable `PAUSE_DEPENDABOT_MERGES` to `true` to pause new automatic merges, including during [release recovery](docs/cloudflare-hosting.md#restore-a-production-release).
+
+- A PR must contain one verified Dependabot commit directly on current `main`, change only the npm manifest and lockfile or just the lockfile, pass CI and satisfy branch rules. The merge job reads proposed files through GitHub without installing or running PR code.
+- Every changed direct dependency must move forward within a stable major version of 1 or higher. The policy checks resolved versions in the lockfile. Transitive changes can accompany a direct update. Transitive-only updates, major jumps, prerelease transitions, GitHub Actions and changes to scripts or dependency membership need review.
+- Dependabot groups Cloudflare, runtime and tooling updates separately. Check the CLI, Vite plugin and Miniflare together when reviewing Cloudflare upgrades. CI installs the browsers selected by the locked Playwright version.
+- The merge job sends a `dependabot-merged` repository dispatch for the merged SHA because [workflow token pushes do not start push workflows](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow). If dispatch fails after a merge, run **CI** on current `main` to resume publication.
 
 ## Project map
 

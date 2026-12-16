@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
+import lock from '../../package-lock.json' with { type: 'json' };
 import { verifyPreview } from './preview.mjs';
 import { validateBuildOutput } from './validate-build.mjs';
 
@@ -216,7 +217,10 @@ function workerOutput(t, change = () => {}) {
   writeFileSync(join(worker, 'assets', 'assets', 'index-example.js'), '');
   writeFileSync(join(worker, 'bundle', 'index.js'), 'export default {};');
   const root = {
-    producer: { name: '@cloudflare/vite-plugin', version: '2.0.0-rc.5' },
+    producer: {
+      name: '@cloudflare/vite-plugin',
+      version: lock.packages['node_modules/@cloudflare/vite-plugin'].version,
+    },
     buildContext: { isPreview: true, mode: 'shared-preview' },
   };
   const config = {
@@ -286,6 +290,7 @@ test('static media cannot replace the required app files', async (t) => {
 test('rejects worker output for a different target, mode, account or Access audience', async (t) => {
   const deviations = [
     ({ config }) => (config.name = 'spelling-flashcards'),
+    ({ root }) => (root.producer.version = '0.0.0-wrong'),
     ({ root }) => (root.buildContext.isPreview = false),
     ({ root }) => (root.buildContext.mode = 'development'),
     ({ root }) => (root.settings = { accountId: 'another-account' }),

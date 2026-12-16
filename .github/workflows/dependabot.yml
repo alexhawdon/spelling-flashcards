@@ -1,0 +1,45 @@
+name: Merge routine npm updates
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: ['dependabot/npm_and_yarn/**']
+  # Retry if another required check finished after CI.
+  schedule:
+    - cron: '37 5 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: dependabot-merge
+
+jobs:
+  merge:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      vars.PAUSE_DEPENDABOT_MERGES != 'true' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.head_repository.id == github.event.repository.id &&
+        github.event.workflow_run.actor.login == 'dependabot[bot]' &&
+        github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: read
+    steps:
+      # Only run trusted main code. Read the proposed manifests as data via the API.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .tool-versions
+      - run: node .github/scripts/dependabot.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
