@@ -52,6 +52,7 @@ jobs:
         id: worker
         env:
           CF_SEND_TELEMETRY: 'false'
+          MONITOR_ID_HASH: ${{ vars.MONITOR_ID_HASH }}
           ACCESS_ISSUER: ${{ vars.CLOUDFLARE_ACCESS_ISSUER }}
           PREVIEW_AUDIENCE: ${{ vars.CLOUDFLARE_PREVIEW_ACCESS_AUDIENCE }}
           PRODUCTION_AUDIENCE: ${{ vars.CLOUDFLARE_PRODUCTION_ACCESS_AUDIENCE }}

@@ -104,6 +104,11 @@ async function uploadMetadata(release, tag, metadata) {
   }
 }
 
+// Emit only fixed stage names for the trusted notification workflow.
+async function stage(env, name) {
+  if (env.GITHUB_OUTPUT) await appendFile(env.GITHUB_OUTPUT, 'stage=' + name + '\n');
+}
+
 export async function publish(artifact, env, { run = command, data = d1(env) } = {}) {
   const target = productionTarget(env);
   const { GITHUB_REPOSITORY: repository, GITHUB_SHA: sha, GITHUB_RUN_ID: runId } = env;
@@ -121,6 +126,7 @@ export async function publish(artifact, env, { run = command, data = d1(env) } =
   await validateBuildOutput(artifact, target);
   if (!(await currentMain())) return;
 
+  await stage(env, 'release metadata');
   const tag = `prod-${sha}`;
   let release = await tools.readRelease(tag).catch(() => undefined);
   if (!release) {
@@ -155,6 +161,7 @@ export async function publish(artifact, env, { run = command, data = d1(env) } =
     throw new Error('The published release is missing its production metadata.');
 
   if (!(await currentMain())) return;
+  await stage(env, 'deployment');
   const databaseId = target.env.DB.id;
   let active = await tools.activeVersion();
   if (active.sha === sha && active.databaseId !== databaseId) {
@@ -179,14 +186,17 @@ export async function publish(artifact, env, { run = command, data = d1(env) } =
         artifact
       )
       .catch(() => {});
+    await stage(env, 'deployment verification');
     active = await tools.activeVersion();
   }
   if (active.sha !== sha || active.databaseId !== databaseId) {
     throw new Error('Could not confirm the checked production deployment and D1 binding.');
   }
 
+  await stage(env, 'D1 bookmark');
   const captured = validateCheckpoint(await data.bookmark(databaseId));
   const metadata = { tag, sha, worker: target.worker, versionId: active.id, ...captured };
+  await stage(env, 'release metadata');
   await uploadMetadata(tools.release, tag, metadata);
   await tools.release(['edit', tag, '--draft=false']);
   return metadata;
@@ -221,11 +231,13 @@ export async function restore(
     if (capturedAt > now() || now() - capturedAt >= bookmarkWindow) {
       throw new Error('The release bookmark is outside the 7-day recovery window.');
     }
+    await stage(env, 'database rewind');
     const previous = await data.rewind(metadata.databaseId, metadata.bookmark);
     if (env.GITHUB_STEP_SUMMARY)
       await appendFile(env.GITHUB_STEP_SUMMARY, `D1 bookmark before rewind: \`${previous}\`.\n`);
   }
 
+  await stage(env, 'Worker restore');
   if ((await tools.activeVersion()).id !== metadata.versionId) {
     await activate(env, metadata.versionId).catch(() => {});
     if ((await tools.activeVersion()).id !== metadata.versionId) {
@@ -252,6 +264,7 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
       ? `Release ${metadata.tag} · Worker version ${metadata.versionId} · database ${database}.`
       : `Skipped ${env.GITHUB_SHA} because the checked revision is no longer current.`;
     if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, `${message}\n`);
+    if (metadata && env.GITHUB_OUTPUT) await appendFile(env.GITHUB_OUTPUT, 'completed=true\n');
     console.log(message);
   } catch (error) {
     console.error(error.message);
