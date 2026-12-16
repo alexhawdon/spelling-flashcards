@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+
+while read -r local_ref revision remote_ref remote_revision; do
+  case "$remote_ref" in
+    refs/heads/*)
+      [ "$local_ref" = '(delete)' ] && continue
+      printf 'Verifying %s for %s\n' "$revision" "$remote_ref"
+      sh .githooks/check-tree verify "$revision" </dev/null
+      ;;
+  esac
+done

@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+
+if [ ! -x node_modules/.bin/biome ]; then
+  printf '%s\n' 'Run ./bin/setup to install the project dependencies, then retry.' >&2
+  exit 1
+fi
+
+# Use the staged index for commits, or a private index for the outgoing revision.
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/spelling-check.XXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+if [ -n "${2:-}" ]; then
+  export GIT_INDEX_FILE="$scratch/index"
+  git read-tree "$2"
+fi
+git checkout-index --all --prefix="$scratch/tree/"
+ln -s "$PWD/node_modules" "$scratch/tree/node_modules"
+npm --prefix "$scratch/tree" run "$1"

@@ -42,7 +42,7 @@ if git_prefix=$(git rev-parse --show-prefix 2>/dev/null) && [ -z "$git_prefix" ]
   case "$hooks_path" in
     '') git config --local core.hooksPath .githooks ;;
     .githooks) ;;
-    *) printf 'Using existing Git hooks in %s. To include this project’s checks, invoke .githooks/pre-commit from your pre-commit hook.\n' "$hooks_path" ;;
+    *) printf 'Using existing Git hooks in %s. To include this project’s checks, invoke .githooks/pre-commit and .githooks/pre-push from the corresponding hooks.\n' "$hooks_path" ;;
   esac
 fi
 
