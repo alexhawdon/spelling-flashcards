@@ -4,7 +4,7 @@ import {
   type SaveResult,
   wordsPath,
 } from '../src/shared-practice-contract';
-import { type AccessBindings, hasAccess } from './access';
+import { type AccessBindings, identity } from './access';
 import { SharedPractice } from './shared-practice';
 
 function json(data: unknown, status = 200, headers?: HeadersInit): Response {
@@ -25,14 +25,21 @@ export default {
   async fetch(request: Request, env: AccessBindings & { DB: D1Database }): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
-    if (!(await hasAccess(request, env.ACCESS_ISSUER, env.ACCESS_AUDIENCE))) {
+    const role = await identity(request, env);
+    const monitor = role === 'monitor';
+    if (
+      !role ||
+      (monitor && (request.method !== 'GET' || ![wordsPath, practicePath].includes(path)))
+    ) {
       return json({ message: 'Sign in to view shared practice.' }, 401);
     }
 
     const practice = new SharedPractice(env.DB);
     if (request.method === 'GET') {
-      if (path === wordsPath) return json(await practice.readWords());
-      if (path === practicePath) return json(await practice.readTurn());
+      if (path === wordsPath || path === practicePath) {
+        const view = path === wordsPath ? await practice.readWords() : await practice.readTurn();
+        return json(monitor ? { ok: true } : view);
+      }
     }
 
     const allow = {

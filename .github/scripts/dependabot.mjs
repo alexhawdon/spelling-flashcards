@@ -1,3 +1,5 @@
+import { appendFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import manifest from '../../package.json' with { type: 'json' };
@@ -91,6 +93,11 @@ async function eligible(api, pr, repo, base) {
   )
     return false;
 
+  return routineManifests(api, head);
+}
+
+export async function routineManifests(api, head) {
+  if (!gitSha.test(head)) throw new Error('Invalid update revision.');
   const read = async (file) => {
     const { content } = await api(`contents/${file}?ref=${head}`);
     return JSON.parse(Buffer.from(content, 'base64').toString());
@@ -98,7 +105,7 @@ async function eligible(api, pr, repo, base) {
   return eligibleVersions(await read('package.json'), await read('package-lock.json'));
 }
 
-export async function mergeRoutineUpdate(api, repo, base) {
+export async function mergeRoutineUpdate(api, repo, base, record = async () => {}) {
   const pulls = await api('pulls?state=open&base=main&per_page=100');
   for (const pull of pulls) {
     if (pull.user.login !== bot || !pull.head.ref.startsWith('dependabot/npm_and_yarn/')) continue;
@@ -114,12 +121,26 @@ export async function mergeRoutineUpdate(api, repo, base) {
     if (!result.merged || !gitSha.test(result.sha)) throw new Error('Merge was not confirmed.');
     // GITHUB_TOKEN merges do not emit a push workflow. Use the normal main CI/release path.
     console.log(`Merged #${pull.number} at ${result.sha}. Requesting main CI.`);
+    await record(result.sha);
     await api('dispatches', 'POST', {
       event_type: 'dependabot-merged',
       client_payload: { sha: result.sha },
     });
     return;
   }
+}
+
+export async function confirmDispatch(api, sha, wait = delay) {
+  if (!gitSha.test(sha)) throw new Error('Invalid merge revision.');
+  for (let i = 0; i < 12; i++) {
+    const { workflow_runs: runs } = await api(
+      'actions/workflows/ci.yml/runs?event=repository_dispatch&branch=main&head_sha=' + sha
+    );
+    if (runs.some((run) => run.head_sha === sha && run.conclusion !== 'cancelled')) return;
+    if ((await api('git/ref/heads/main')).object.sha !== sha) return;
+    await wait(10000);
+  }
+  throw new Error('No production CI run found for the merged revision.');
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
@@ -133,5 +154,9 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
     if (!response.ok) throw new Error(`${method} ${path} returned ${response.status}`);
     if (response.status !== 204) return response.json();
   };
-  await mergeRoutineUpdate(api, repo, base);
+  if (process.argv[2] === 'confirm') await confirmDispatch(api, process.env.MERGED_SHA);
+  else
+    await mergeRoutineUpdate(api, repo, base, (sha) =>
+      appendFile(process.env.GITHUB_OUTPUT, 'merged=' + sha + '\n')
+    );
 }

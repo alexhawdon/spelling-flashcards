@@ -40,6 +40,14 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .tool-versions
-      - run: node .github/scripts/dependabot.mjs
+      - name: Merge and dispatch
+        id: merge
+        run: node .github/scripts/dependabot.mjs
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: Confirm production CI for ${{ steps.merge.outputs.merged }}
+        if: always() && steps.merge.outputs.merged != ''
+        env:
+          MERGED_SHA: ${{ steps.merge.outputs.merged }}
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/dependabot.mjs confirm

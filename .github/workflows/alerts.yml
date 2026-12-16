@@ -1,0 +1,49 @@
+name: Operations issues
+
+on:
+  workflow_run:
+    workflows: [CI, Production release, Merge routine npm updates, Production availability]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: '43 7 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: operations-issues
+  queue: max
+
+jobs:
+  reconcile:
+    if: >-
+      github.ref == 'refs/heads/main' && vars.PAUSE_ALERTS != 'true' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.event != 'pull_request' &&
+        github.event.workflow_run.head_repository.id == github.event.repository.id))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .tool-versions
+      - name: Reconcile operations issues
+        run: |
+          node .github/scripts/alerts.mjs || {
+            sleep 20
+            node .github/scripts/alerts.mjs
+          }
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MENTIONS: ${{ vars.ALERT_OWNER || 'alexhawdon' }}
+          PAUSED: ${{ vars.PAUSE_DEPENDABOT_MERGES }}
