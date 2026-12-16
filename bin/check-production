@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+
+npm exec --no -- cf build --mode shared-production
+node .github/scripts/validate-build.mjs . production workspace
+npm exec --no -- cf deploy --prebuilt --mode shared-production --no-provision --dry-run

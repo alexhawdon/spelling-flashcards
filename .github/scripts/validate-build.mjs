@@ -1,6 +1,7 @@
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import lock from '../../package-lock.json' with { type: 'json' };
 import {
   audiencePattern,
   productionTarget,
@@ -78,7 +79,10 @@ export async function validateBuildOutput(directory, target, { isolated = true }
   const root = JSON.parse(await readFile(join(version, 'config.json'), 'utf8'));
   requireOutput(
     isDeepStrictEqual(root, {
-      producer: { name: '@cloudflare/vite-plugin', version: '2.0.0-rc.5' },
+      producer: {
+        name: '@cloudflare/vite-plugin',
+        version: lock.packages['node_modules/@cloudflare/vite-plugin'].version,
+      },
       buildContext: { isPreview: target.preview, mode: target.mode },
     }),
     'unexpected root metadata or build context'

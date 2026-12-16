@@ -7,6 +7,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  repository_dispatch:
+    types: [dependabot-merged]
 
 permissions:
   contents: read
@@ -37,6 +39,15 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+      - name: Exercise the production build with local placeholders
+        if: github.event.pull_request.user.login == 'dependabot[bot]'
+        env:
+          CF_SEND_TELEMETRY: 'false'
+          ACCESS_ISSUER: https://spelling-local.cloudflareaccess.com
+          ACCESS_AUDIENCE: '1111111111111111111111111111111111111111111111111111111111111111'
+          PREVIEW_AUDIENCE: '0000000000000000000000000000000000000000000000000000000000000000'
+          CLOUDFLARE_D1_DATABASE_ID: '11111111-1111-4111-8111-111111111111'
+        run: sh bin/check-production
       - name: Build and validate the shared Worker
         id: worker
         env:
@@ -48,9 +59,7 @@ jobs:
         run: |
           if [[ "$GITHUB_REF" == refs/heads/main ]]; then
             export ACCESS_AUDIENCE="$PRODUCTION_AUDIENCE"
-            npm exec --no -- cf build --mode shared-production
-            node .github/scripts/validate-build.mjs . production workspace
-            npm exec --no -- cf deploy --prebuilt --mode shared-production --no-provision --dry-run
+            sh bin/check-production
             printf 'artifact=worker-production-%s\n' "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           else
             export ACCESS_AUDIENCE="$PREVIEW_AUDIENCE"
@@ -76,10 +85,6 @@ jobs:
     needs: checks
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    container:
-      # Keep the browser image on the Playwright version in package-lock.json.
-      image: mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5
-      options: --user 1001
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -89,6 +94,7 @@ jobs:
           node-version-file: .tool-versions
           cache: npm
       - run: npm ci
+      - run: npm exec --no -- playwright install --with-deps chromium webkit
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.checks.outputs.worker-artifact }}
@@ -104,7 +110,8 @@ jobs:
   production:
     name: Publish production release
     if: >-
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'repository_dispatch' && github.event.client_payload.sha == github.sha)) &&
       github.ref == 'refs/heads/main'
     needs: [checks, browser-tests]
     permissions:

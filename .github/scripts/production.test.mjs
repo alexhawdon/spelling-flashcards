@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import lock from '../../package-lock.json' with { type: 'json' };
 import { productionTarget } from '../../hosting-targets.ts';
 import { publish, restore } from './production.mjs';
 import { activateReleaseVersion, d1 } from './release-data.mjs';
@@ -58,7 +59,10 @@ async function artifact(t, change = () => {}) {
     writeFile(
       join(output, 'config.json'),
       JSON.stringify({
-        producer: { name: '@cloudflare/vite-plugin', version: '2.0.0-rc.5' },
+        producer: {
+          name: '@cloudflare/vite-plugin',
+          version: lock.packages['node_modules/@cloudflare/vite-plugin'].version,
+        },
         buildContext: { isPreview: false, mode: 'shared-production' },
       })
     ),
