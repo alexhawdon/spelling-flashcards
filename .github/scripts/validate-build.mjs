@@ -126,17 +126,22 @@ export async function validateBuildOutput(directory, target, { isolated = true }
   );
 
   const assets = await filesWithin(join(worker, 'assets'));
+  const required = ['index.html', 'manifest.webmanifest'];
+  for (const file of required) {
+    requireOutput(assets.includes(file), `missing static asset ${file}`);
+  }
   requireOutput(
-    assets.includes('index.html') &&
-      assets.includes('manifest.webmanifest') &&
-      assets.some((file) => /^assets\/[a-zA-Z0-9_-]+\.js$/.test(file)) &&
-      assets.every(
-        (file) =>
-          ['index.html', 'manifest.webmanifest'].includes(file) ||
-          /^assets\/[a-zA-Z0-9_-]+\.(?:js|css)$/.test(file)
-      ),
-    'unexpected static assets'
+    assets.some((file) => /^assets\/[a-zA-Z0-9_-]+\.js$/.test(file)),
+    'missing JavaScript bundle'
   );
+  for (const file of assets) {
+    requireOutput(
+      required.includes(file) ||
+        /^assets\/[a-zA-Z0-9_-]+\.(?:js|css)$/.test(file) ||
+        /^(?:assets\/)?[a-zA-Z0-9_-]+\.(?:svg|png|jpe?g|webp|avif|ico|woff2)$/.test(file),
+      `unexpected static asset ${file}`
+    );
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {

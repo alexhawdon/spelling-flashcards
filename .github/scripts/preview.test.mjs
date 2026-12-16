@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { verifyPreview } from './preview.mjs';
@@ -242,6 +242,47 @@ test('accepts a portable, isolated Preview Build Output', async (t) => {
   await validateBuildOutput(workerOutput(t), buildTarget);
 });
 
+test('accepts public and bundled images, icons and WOFF2 fonts', async (t) => {
+  const directory = workerOutput(t, ({ worker }) => {
+    for (const extension of ['svg', 'png', 'jpg', 'jpeg', 'webp', 'avif', 'ico', 'woff2']) {
+      writeFileSync(join(worker, 'assets', `cards.${extension}`), '');
+      writeFileSync(join(worker, 'assets', 'assets', `cards-Ab_12.${extension}`), '');
+    }
+  });
+  await validateBuildOutput(directory, buildTarget);
+});
+
+test('rejects unexpected public files and reports the offending asset', async (t) => {
+  for (const file of [
+    'debug.js',
+    'extra.css',
+    'other.html',
+    'cards.svg.txt',
+    'assets/app.js.map',
+    'assets/config.json',
+    'assets/extra/cards.svg',
+  ]) {
+    const directory = workerOutput(t, ({ worker }) => {
+      const path = join(worker, 'assets', file);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, '');
+    });
+    await assert.rejects(validateBuildOutput(directory, buildTarget), {
+      message: `Invalid Cloudflare Build Output: unexpected static asset ${file}`,
+    });
+  }
+});
+
+test('static media cannot replace the required app files', async (t) => {
+  for (const file of ['index.html', 'manifest.webmanifest', 'assets/index-example.js']) {
+    const directory = workerOutput(t, ({ worker }) => {
+      rmSync(join(worker, 'assets', file));
+      writeFileSync(join(worker, 'assets', 'assets', 'cards.svg'), '');
+    });
+    await assert.rejects(validateBuildOutput(directory, buildTarget), /missing/);
+  }
+});
+
 test('rejects worker output for a different target, mode, account or Access audience', async (t) => {
   const deviations = [
     ({ config }) => (config.name = 'spelling-flashcards'),
@@ -278,6 +319,8 @@ test('rejects paths that could change deployment inputs or leave the checked tre
     ({ worker }) =>
       symlinkSync(join(worker, 'assets', 'index.html'), join(worker, 'bundle', 'other.js')),
     ({ worker }) => writeFileSync(join(worker, 'assets', '_redirects'), '/api/* / 200'),
+    ({ worker }) => writeFileSync(join(worker, 'assets', '.env'), ''),
+    ({ worker }) => symlinkSync('index.html', join(worker, 'assets', 'cards.svg')),
   ];
   for (const change of deviations) {
     await assert.rejects(validateBuildOutput(workerOutput(t, change), buildTarget));
