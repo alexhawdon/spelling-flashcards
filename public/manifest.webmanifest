@@ -3,6 +3,6 @@
   "short_name": "Spelling",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#eef2fb",
-  "theme_color": "#eef2fb"
+  "background_color": "#f6f7fc",
+  "theme_color": "#f6f7fc"
 }
