@@ -175,7 +175,7 @@ input[aria-invalid] {
   text-wrap: balance;
 }
 
-#empty-list img {
+#empty-list svg {
   display: block;
   margin: 0 auto 1rem;
 }
