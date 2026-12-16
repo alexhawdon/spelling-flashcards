@@ -26,35 +26,33 @@ main,
 }
 
 .site-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: grid;
   gap: 0.75rem;
-  padding-block: 1.25rem;
-  padding-top: max(1.25rem, env(safe-area-inset-top));
-  border-bottom: 1px solid #d2d9ea;
-}
-
-.site-title {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
-  font-size: 1.125rem;
-  font-weight: 700;
+  padding-block: max(1rem, env(safe-area-inset-top)) 1rem;
+  background: #eef2fb;
 }
 
 .view-navigation {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.45rem;
+  padding: 0.25rem;
+  border-radius: 1rem;
+  background: #dfe5f5;
 }
 
 .view-navigation button {
   padding-inline: 0.35rem;
+  border: 0;
+  background: transparent;
 }
 
 .view-navigation [aria-current="page"] {
-  color: #29265f;
-  background: #e2e3fb;
-  border-color: #4942b4;
+  color: #393391;
+  background: #fff;
+  box-shadow: 0 2px 5px #24366e1a;
 }
 
 .review-status {
@@ -100,16 +98,8 @@ p.mastery {
   background: #216448;
 }
 
-.flashcard-icon {
-  width: 1.3rem;
-  height: 1rem;
-  border: 2px solid #4942b4;
-  border-radius: 0.25rem;
-  box-shadow: 0.2rem 0.2rem #a8a3e4;
-}
-
 main {
-  padding-block: 1.5rem max(3rem, env(safe-area-inset-bottom));
+  padding-bottom: max(3rem, env(safe-area-inset-bottom));
 }
 
 h1,
@@ -121,10 +111,6 @@ h1 {
   font-size: clamp(1.75rem, 6vw, 2.4rem);
   line-height: 1.15;
   letter-spacing: -0.025em;
-}
-
-.page-heading {
-  margin-bottom: 1rem;
 }
 
 .panel {
@@ -180,15 +166,6 @@ button:disabled {
   outline-offset: 3px;
 }
 
-.word-form {
-  display: grid;
-  gap: 0.45rem;
-}
-
-label {
-  font-weight: 650;
-}
-
 input {
   width: 100%;
   padding-inline: 0.7rem;
@@ -196,8 +173,16 @@ input {
   background: #fff;
 }
 
-.word-form button[type="submit"] {
-  margin-top: 0.5rem;
+.word-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.word-form .error {
+  grid-column: 1 / -1;
+  grid-row: 2;
 }
 
 .remove-word {
@@ -260,9 +245,25 @@ input {
   text-align: center;
 }
 
-.stage-label {
-  color: #4942a0;
-  font-weight: 650;
+#reveal {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: 100%;
+  padding: 0.35rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  letter-spacing: inherit;
+}
+
+#reveal svg {
+  flex: none;
+  color: #6865a6;
+}
+
+#reveal:is(:hover, :focus-visible) {
+  background: #f6f6ff;
 }
 
 .reveal-screen {
@@ -313,7 +314,7 @@ input {
   }
 
   main:not(.reveal-screen) {
-    padding-block: 0.75rem max(0.75rem, env(safe-area-inset-bottom));
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
   }
 
   .practice-card {

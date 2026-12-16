@@ -117,7 +117,7 @@ async function refreshAfterSaveError(error: unknown, draft = '') {
   }
 }
 
-function renderWords(data: SharedWords, draft = '', focus = '#spelling') {
+function renderWords(data: SharedWords, draft = '', focusInput = true) {
   mount('#word-list-view');
   showReviewStatus(data.nextReviewAt);
 
@@ -184,17 +184,13 @@ function renderWords(data: SharedWords, draft = '', focus = '#spelling') {
     row.append(details, remove);
     list.append(row);
   }
-  find(focus).focus();
+  if (focusInput) spelling.focus();
 }
 
-function renderTurn(turn: SharedTurn, focus = 'h1') {
+function renderTurn(turn: SharedTurn) {
   mount('#practice-view');
   showReviewStatus(turn.nextReviewAt);
-  const heading = find('#practice-word');
-  const stage = find('#practice-stage');
   const { prompt } = turn;
-  heading.textContent = prompt?.spelling ?? 'No words yet';
-  stage.textContent = prompt ? 'Read aloud' : 'Practice';
 
   const save = (action: PracticeAction) =>
     void run(async () => {
@@ -216,7 +212,10 @@ function renderTurn(turn: SharedTurn, focus = 'h1') {
 
   if (prompt) {
     find('#practice-actions').hidden = false;
-    find('#reveal').addEventListener('click', () => renderReveal(turn, prompt));
+    const reveal = find('#reveal');
+    find('.spelling', reveal).textContent = prompt.spelling;
+    reveal.addEventListener('click', () => renderReveal(turn, prompt));
+    reveal.focus();
     for (const outcome of ['correct', 'incorrect'] as const) {
       find(`#${outcome}`).addEventListener('click', () =>
         save({
@@ -228,12 +227,13 @@ function renderTurn(turn: SharedTurn, focus = 'h1') {
       );
     }
   } else {
+    const heading = find('#practice-word');
+    heading.textContent = 'No words yet';
+    heading.focus();
     const detail = find('#practice-detail');
     detail.textContent = 'Add a word to start practising.';
     detail.hidden = false;
   }
-
-  find(focus).focus();
 }
 
 function renderReveal(turn: SharedTurn, prompt: SharedWord) {
@@ -242,7 +242,7 @@ function renderReveal(turn: SharedTurn, prompt: SharedWord) {
   header.hidden = true;
   const button = find<HTMLButtonElement>('#return-to-prompt');
   button.textContent = prompt.spelling;
-  const back = () => renderTurn(turn, '#reveal');
+  const back = () => renderTurn(turn);
   button.addEventListener('click', back);
   button.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') back();
@@ -272,7 +272,7 @@ function open(destination: keyof typeof navigationButtons) {
     find('#empty-list').hidden = true;
     find('form').hidden = true;
     try {
-      renderWords(await readSharedWords(), undefined, 'h1');
+      renderWords(await readSharedWords(), '', false);
     } catch (error) {
       showError(errorMessage(error, 'The word list could not be loaded. Try opening it again.'));
     }

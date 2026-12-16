@@ -10,10 +10,6 @@
   </head>
   <body>
     <header class="site-header">
-      <div class="site-title">
-        <span class="flashcard-icon" aria-hidden="true"></span>
-        Spelling Flashcards
-      </div>
       <nav id="app-navigation" class="view-navigation" aria-label="Main">
         <button id="nav-words" class="secondary" type="button">Word list</button>
         <button id="nav-practice" class="secondary" type="button">Practice</button>
@@ -25,11 +21,9 @@
     <main id="app"></main>
 
     <template id="word-list-view">
-      <h1 class="page-heading" tabindex="-1">Word list</h1>
-
       <form class="panel word-form" novalidate>
-        <label for="spelling">Spelling</label>
-        <input id="spelling" name="spelling" required autocomplete="off" autocapitalize="off" autocorrect="off"
+        <input id="spelling" name="spelling" aria-label="Spelling" placeholder="New word"
+          required autocomplete="off" autocapitalize="off" autocorrect="off"
           spellcheck="false" aria-describedby="spelling-error" />
         <p id="spelling-error" class="error" role="alert"></p>
 
@@ -42,12 +36,18 @@
 
     <template id="practice-view">
       <section class="panel practice-card" aria-labelledby="practice-word">
-        <p id="practice-stage" class="stage-label"></p>
-        <h1 id="practice-word" class="spelling" tabindex="-1"></h1>
+        <h1 id="practice-word" tabindex="-1">
+          <button id="reveal" type="button" aria-description="Show enlarged word">
+            <span class="spelling"></span>
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none"
+              stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 4h6v6m0-6-6.5 6.5M10 20H4v-6m0 6 6.5-6.5" />
+            </svg>
+          </button>
+        </h1>
         <p id="practice-detail" class="practice-detail" hidden></p>
 
         <div id="practice-actions" class="practice-actions" hidden>
-          <button id="reveal" class="secondary" type="button">Show</button>
           <button id="correct" class="primary" type="button">Correct</button>
           <button id="incorrect" class="secondary" type="button">Incorrect</button>
         </div>
@@ -56,7 +56,7 @@
 
     <template id="reveal-view">
       <button id="return-to-prompt" class="spelling revealed-word" type="button" aria-describedby="return-instruction"></button>
-      <span id="return-instruction" hidden>Return to Read aloud</span>
+      <span id="return-instruction" hidden>Return to practice</span>
     </template>
 
     <script type="module" src="/src/main.ts"></script>

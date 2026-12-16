@@ -35,8 +35,16 @@ test('practice keeps showing prompts and the header reports when reviews are cau
 
   await expect(caughtUp).toBeHidden();
   await expect(page.getByRole('heading', { name: 'through' })).toBeVisible();
-  await page.getByRole('button', { name: 'Show', exact: true }).click();
-  await page.getByRole('button', { name: 'through', exact: true }).click();
+  const word = page.getByRole('button', { name: 'through', exact: true });
+  await word.click();
+  await expect(page.getByRole('navigation')).toBeHidden();
+  await word.click();
+  await expect(page.getByRole('navigation')).toBeVisible();
+  await expect(word).toBeFocused();
+  await word.press('Enter');
+  await expect(page.getByRole('navigation')).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(word).toBeFocused();
   await page.getByRole('button', { name: 'Correct', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'thought' })).toBeVisible();
   await page.getByRole('button', { name: 'Incorrect', exact: true }).click();
@@ -53,7 +61,7 @@ test('practice keeps showing prompts and the header reports when reviews are cau
 
   await page.getByRole('button', { name: 'Word list', exact: true }).click();
   await expect(caughtUp).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Word list' })).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Spellings' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Progress' })).toHaveCount(0);
 });
 
@@ -92,7 +100,7 @@ test('practice has only reveal and marking controls and rejects old undo request
   await page.getByRole('button', { name: 'Correct', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'All caught up' })).toBeVisible();
   await expect(page.getByRole('main').getByRole('button')).toHaveText([
-    'Show',
+    'through',
     'Correct',
     'Incorrect',
   ]);
