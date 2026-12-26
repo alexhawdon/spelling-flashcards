@@ -193,3 +193,34 @@ test('the Worker requires a current Access assertion and same-origin writes', as
   });
   expect(crossOrigin.status).toBe(403);
 });
+
+test('only the pinned service can exercise reads and it receives no practice data', async ({
+  page,
+  worker,
+}) => {
+  await addWord(page, 'private');
+  const headers = await worker.signIn('local-monitor', worker.audience, '10m', true);
+  for (const path of [practicePath, practicePath + '/words']) {
+    const response = await worker.dispatchFetch(worker.url + path, { headers });
+    expect(await response.json()).toEqual({ ok: true });
+    for (const invalid of [
+      await worker.signIn('other', worker.audience, '10m', true),
+      await worker.signIn('local-monitor', 'other', '10m', true),
+      await worker.signIn('local-monitor', worker.audience, '1 second ago', true),
+    ])
+      expect((await worker.dispatchFetch(worker.url + path, { headers: invalid })).status).toBe(
+        401
+      );
+  }
+  for (const path of [actionsPath, practicePath + '/words']) {
+    expect(
+      (
+        await worker.dispatchFetch(worker.url + path, {
+          method: 'POST',
+          headers: { ...headers, Origin: worker.url },
+          body: JSON.stringify({ kind: 'add word', spelling: 'bad' }),
+        })
+      ).status
+    ).toBe(401);
+  }
+});
