@@ -26,8 +26,7 @@ export interface SharedTurn {
 }
 
 export type WordAction =
-  | { kind: 'add word'; spelling: string }
-  | ({ kind: 'delete word' } & SharedWord);
+  { kind: 'add word'; spelling: string } | ({ kind: 'delete word' } & SharedWord);
 
 export type PracticeAction = SharedWord & {
   kind: 'mark';
@@ -35,5 +34,4 @@ export type PracticeAction = SharedWord & {
 };
 
 export type SaveResult<View> =
-  | { status: 'saved' | 'conflict'; view: View }
-  | { status: 'invalid'; message: string };
+  { status: 'saved' | 'conflict'; view: View } | { status: 'invalid'; message: string };
