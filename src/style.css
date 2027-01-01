@@ -1,3 +1,9 @@
+@font-face {
+  font-family: "Playwrite GB S";
+  src: url("./fonts/playwrite-gb-s.woff2") format("woff2");
+  font-display: swap;
+}
+
 :root {
   --ink: #202041;
   --muted: #565d79;
@@ -332,9 +338,14 @@ h1 {
   border-radius: 0;
   color: inherit;
   background: transparent;
+  font-family: "Playwrite GB S", sans-serif;
+  font-weight: 400;
+  /* Keep letters separate for children copying the word. */
+  font-variant-ligatures: none;
+  letter-spacing: 0.035em;
   font-size: clamp(2.75rem, 15vmin, 8rem);
   font-size: clamp(2.75rem, min(15vw, 26dvh), 8rem);
-  line-height: 1.1;
+  line-height: 1.5;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
