@@ -76,3 +76,54 @@ Normally fix forward through CI. For an emergency rollback, ask users to stop pr
 4. Verify that the release's Worker version serves 100% of traffic. Have a signed-in parent reload the app, check the Word list and next prompt, and make a fresh save. Resume normal use and releases after verification.
 
 If the restore response is lost, inspect D1 before retrying. A second restore overwrites writes made since the first. Use the pre-restore bookmark to reverse a completed rewind within the retention window.
+
+## Production monitoring
+
+### Enable notifications
+
+Keep Issues and Actions enabled. Allow `.github/workflows/alerts.yml` to receive `workflow_run`, `schedule` and `workflow_dispatch`, and `availability.yml` to receive schedules and manual runs. **Operations issues** checks out trusted main, reads Actions, contents and PRs, and writes issues with the built-in token. It installs no packages, executes no PR code and needs no Cloudflare secrets. Leave issue creation available under organisation policy.
+
+In GitHub **Settings → Notifications**, enable web or email for **Participating, @mentions and custom**. Use **Participating and @mentions** on this repository. Keep **Dependabot alerts**, security updates and immediate security notifications enabled separately under code security and personal notification settings. Never copy private security details to a public digest. For Actions email choose failures only, or disable it for issue-only delivery. Failure email provides a fallback if the notifier itself fails, but may include ordinary PR failures.
+
+The default mention is @alexhawdon. Set repository Actions variable `ALERT_OWNER` to a single login without @ to change it. Set `PAUSE_ALERTS=true` to suspend issue changes, `PAUSE_SMOKE=true` to suspend live probes, or `PAUSE_DEPENDABOT_MERGES=true` to stop new automatic merges. These switches are independent. Delete the relevant variable to resume. Run **Operations issues** manually on main to refresh incidents and the digest immediately. It can send real mentions.
+
+### Configure the optional live checks
+
+Configure before merging for coverage on the first release. Without `MONITOR_ID_HASH`, deployment, incident handling and the digest work normally, with live probes disabled.
+
+1. In **Cloudflare Zero Trust → Access controls → Service credentials → Service Tokens**, create a dedicated token for this app, choose an expiry and enable expiry reminders. Save its full Client ID (including `.access`) and Client Secret securely. [Service tokens](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/)
+2. In the production Worker's existing all-traffic Access application add a **Service Auth** policy with **Include → Service Token** selecting only this token. Keep the parent Allow policy, OTP, issuer and audience intact. Never use Bypass, Any Service Token, a parent cookie or a preview policy.
+3. In GitHub **Settings → Environments → cloudflare-production**, confirm only the main branch is allowed. Add environment secrets `MONITOR_CLIENT_ID`, `MONITOR_CLIENT_SECRET` and `MONITOR_SUBDOMAIN`. The last value is only the account label between `spelling-flashcards.` and `.workers.dev`. The probe receives these three values and the existing issuer, with no deployment token.
+4. Compute SHA-256 of the exact Client ID locally, without a newline. In Bash run the following and copy only the 64 lowercase hex digits to the **repository Actions variable** `MONITOR_ID_HASH`. The production build pins this hash and the publisher checks it again. Never put the secret or ID in a repository variable.
+
+   ```bash
+   read -rs -p 'Access client ID ' monitor_id
+   printf '%s' "$monitor_id" | sha256sum
+   unset monitor_id
+   ```
+
+5. Deploy through normal CI with a **new main commit**. An already published SHA is idempotent and will not acquire a new binding on rerun. If configuring after merge or replacing the ID, pause smoke checks until the new build is live. Then resume and run **Production availability** on main. Rotate the secret in Cloudflare and GitHub before expiry. To revoke access, remove the policy and token, clear the secrets and hash, and publish a fresh build.
+
+The Worker verifies the signed app assertion, issuer, audience and expiry. Only the pinned service `common_name` can exercise the two existing GET reads as a monitor. It runs the Word list and Practice queries against D1 and returns only a fixed success flag. Writes and other API paths remain unavailable to the service. Parent access still requires a subject and email. Static files remain behind Access. Probes expect the signed-out Access login redirect on the page and both API paths, then check authenticated HTML, manifest, JS, CSS and both reads. They never follow redirects, print response contents or send writes. Checks retry twice after 15 seconds. They cannot validate OTP delivery, browser rendering or saving.
+
+### Respond to issues
+
+| Incident | What to do |
+| --- | --- |
+| Main project checks or browser tests | Publication did not start. Fix forward or rerun CI on current main. Reaching publication clears this incident. |
+| Publication, version or binding verification, D1 bookmark or release metadata | Code may already be live. Compare the 100% version and database with the draft or published release. Follow [interrupted publish recovery](#reconcile-an-interrupted-publish). A completed publication clears this incident. |
+| Live production check | The app may be broken even if the release was saved. Check the failed stage, Access redirect, token expiry, Worker and D1. Verify as a parent. A successful live probe clears this incident. |
+| Restore | Stop practice and pause automatic merges. Check the actual D1 and Worker state before any retry. Follow [manual recovery](#restore-a-production-release). A successful restore clears this incident. Never repeat a rewind just to clear an issue. |
+| Merge or dispatch | Check branch rules, permissions and automation runs. The merger waits up to two minutes for CI to appear for its merged SHA unless superseded. Run CI on current main if missing. A successful merger clears merger errors. Missing publication remains open until publication succeeds. |
+
+Smoke checks run after metadata publication and after manual restores. A failed smoke check leaves the published release available. A rollback to code predating monitor support can fail this check. Verify manually, pause probes if needed and close manually resolved issues. No alert triggers deployment, rollback or database rewind.
+
+The notifier serializes updates, re-reads current workflow attempts and ignores superseded main CI, PR builds, skips and cancellations. It uses bot-owned issue markers and updates open incidents without posting comments. Keep the markers intact. Repeated probe failures on one revision retain the first link. A later recurrence after recovery creates a new incident. The release hint matches recent published metadata to successful main CI and can be unknown. Workflow revisions identify the code running Actions. Always confirm the actual live version and restore target in Cloudflare.
+
+On Mondays at 07:43 UTC the same workflow maintains one digest. It lists Actions changes, non-routine npm changes on the current base, repeated CI failures, updates open at least seven days and unresolved automation problems. Healthy progress produces no new issue. The digest closes when clear and reopens if needed. GitHub may group mentions, and subscribers may receive closure notices.
+
+### Coverage and limits
+
+GitHub-hosted runners check every six hours at 00:17, 06:17, 12:17 and 18:17 UTC. This gives a network perspective outside Cloudflare without another provider holding a token. A Cloudflare cron shares the hosting failure domain. A dedicated external monitor could offer faster independent paging at the cost of another account and credential integration. These jobs use normal Actions minutes and D1 reads. Check plan limits for private repositories.
+
+GitHub can delay or drop schedules, disable public repository schedules after 60 days of inactivity, or fail to deliver workflow events. The notifier retries once after 20 seconds and fails visibly if GitHub still rejects delivery. Inspect **Operations issues** and rerun after restoring access. Later runs reconcile current state, so brief failures superseded before reconciliation can be missed. Lookups cover 30 recent runs per workflow, 30 recent releases, 100 successful CI runs and 100 open PRs. Neither Actions nor Issues can independently report a GitHub outage.

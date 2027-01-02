@@ -50,11 +50,13 @@ jobs:
           name: worker-production-${{ inputs.checked-sha }}
           path: ${{ runner.temp }}/production-site/.cloudflare/output/v1
       - name: Publish or restore the release
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
+          MONITOR_ID_HASH: ${{ vars.MONITOR_ID_HASH }}
           ACCESS_ISSUER: ${{ vars.CLOUDFLARE_ACCESS_ISSUER }}
           ACCESS_AUDIENCE: ${{ vars.CLOUDFLARE_PRODUCTION_ACCESS_AUDIENCE }}
           PREVIEW_AUDIENCE: ${{ vars.CLOUDFLARE_PREVIEW_ACCESS_AUDIENCE }}
@@ -68,3 +70,14 @@ jobs:
           else
             node .github/scripts/production.mjs restore
           fi
+      - name: Release stopped during ${{ steps.publish.outputs.stage }}
+        if: failure() && steps.publish.outputs.stage != ''
+        run: exit 1
+      - name: Check live production
+        if: steps.publish.outputs.completed == 'true' && vars.MONITOR_ID_HASH != '' && vars.PAUSE_SMOKE != 'true'
+        env:
+          SUBDOMAIN: ${{ secrets.MONITOR_SUBDOMAIN }}
+          CLIENT_ID: ${{ secrets.MONITOR_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.MONITOR_CLIENT_SECRET }}
+          ACCESS_ISSUER: ${{ vars.CLOUDFLARE_ACCESS_ISSUER }}
+        run: node .github/scripts/smoke.mjs

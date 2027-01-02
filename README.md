@@ -53,3 +53,5 @@ The [merge workflow](.github/workflows/dependabot.yml) checks Dependabot npm PRs
 | [`.github/scripts/release-data.mjs`](.github/scripts/release-data.mjs) | Initialize D1 and capture or restore release bookmarks. |
 
 See the [glossary](GLOSSARY.md) for product terms, the [D1 decision](docs/adr/0005-d1.md) for storage and releases, and the [Cloudflare hosting runbook](docs/cloudflare-hosting.md) for deployment and recovery.
+
+See [production monitoring](docs/cloudflare-hosting.md#production-monitoring) for GitHub incident issues, the weekly maintenance digest, pause switches and one-time setup of private read-only smoke checks.

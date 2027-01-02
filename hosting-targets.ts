@@ -28,6 +28,8 @@ export function productionTarget(env: NodeJS.ProcessEnv) {
       'Expected a production D1 database ID and separate production and preview Access applications.'
     );
   }
+  const monitor = env.MONITOR_ID_HASH;
+  if (monitor && !audiencePattern.test(monitor)) throw new Error('Invalid monitor ID hash.');
   return {
     mode: 'shared-production',
     preview: false,
@@ -37,6 +39,7 @@ export function productionTarget(env: NodeJS.ProcessEnv) {
     env: {
       ACCESS_ISSUER: bindings.text(issuer),
       ACCESS_AUDIENCE: bindings.text(audience),
+      ...(monitor ? { MONITOR_ID_HASH: bindings.text(monitor) } : {}),
       DB: bindings.d1({ id: databaseId }),
     },
   };

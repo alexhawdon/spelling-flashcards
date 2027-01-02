@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { readBuildOutput } from '@cloudflare/build-output-utils';
@@ -37,7 +38,15 @@ export async function startSharedWorker(options: { storagePath?: string } = {}) 
         config: {
           ...worker,
           exports: {},
-          env: { ACCESS_ISSUER: issuer, ACCESS_AUDIENCE: audience, DB: db },
+          env: {
+            MONITOR_ID_HASH: {
+              type: 'text',
+              value: createHash('sha256').update('local-monitor').digest('hex'),
+            },
+            ACCESS_ISSUER: issuer,
+            ACCESS_AUDIENCE: audience,
+            DB: db,
+          },
           manifest: {
             mainModule: manifest.mainModule,
             modulesRoot: bundleDir,
@@ -84,11 +93,16 @@ export async function startSharedWorker(options: { storagePath?: string } = {}) 
       url: (await miniflare.ready).origin,
       audience: audience.value,
       dispatchFetch: miniflare.dispatchFetch,
-      async signIn(parent: string, targetAudience = audience.value, expiry = '10m') {
+      async signIn(
+        parent: string,
+        targetAudience = audience.value,
+        expiry = '10m',
+        service = false
+      ) {
         return {
           'Cf-Access-Jwt-Assertion': await new SignJWT({
             type: 'app',
-            email: `${parent}@local.invalid`,
+            ...(service ? { common_name: parent } : { email: parent + '@local.invalid' }),
           })
             .setProtectedHeader({ alg: 'RS256', kid: keyId })
             .setSubject(parent)

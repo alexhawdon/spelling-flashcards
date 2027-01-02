@@ -1,6 +1,7 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 
 export interface AccessBindings {
+  MONITOR_ID_HASH?: string;
   ACCESS_ISSUER: string;
   ACCESS_AUDIENCE: string;
 }
@@ -30,13 +31,27 @@ async function accessClaims(request: Request, issuer: string, audience: string) 
   }
 }
 
-export async function hasAccess(request: Request, issuer: string, audience: string) {
-  const claims = await accessClaims(request, issuer, audience);
-  return (
-    typeof claims?.sub === 'string' &&
-    claims.sub.length > 0 &&
+export async function identity(request: Request, env: AccessBindings) {
+  const claims = await accessClaims(request, env.ACCESS_ISSUER, env.ACCESS_AUDIENCE);
+  if (!claims) return;
+  if (claims.common_name !== undefined) {
+    if (!env.MONITOR_ID_HASH || typeof claims.common_name !== 'string' || !claims.common_name)
+      return;
+    const digest = await crypto.subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(claims.common_name)
+    );
+    const hash = Array.from(new Uint8Array(digest), (byte) =>
+      byte.toString(16).padStart(2, '0')
+    ).join('');
+    if (hash === env.MONITOR_ID_HASH) return 'monitor';
+    return;
+  }
+  if (
+    typeof claims.sub === 'string' &&
+    claims.sub &&
     typeof claims.email === 'string' &&
-    claims.email.length > 0 &&
-    claims.common_name === undefined
-  );
+    claims.email
+  )
+    return 'parent';
 }
