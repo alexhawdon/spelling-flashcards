@@ -25,15 +25,15 @@
     "ts-fsrs": "6.0.1"
   },
   "devDependencies": {
-    "@cloudflare/build-output-utils": "1.0.4",
-    "@biomejs/biome": "2.6.11",
-    "@cloudflare/vite-plugin": "2.2.0",
+    "@cloudflare/build-output-utils": "1.0.5",
+    "@biomejs/biome": "2.6.12",
+    "@cloudflare/vite-plugin": "2.2.3",
     "@playwright/test": "^1.66.1",
     "@types/node": "^24.19.5",
     "cf": "1.4.0",
     "miniflare": "5.20261217.1",
     "typescript": "^7.1.2",
-    "vite": "^8.4.4"
+    "vite": "^8.4.6"
   },
   "overrides": {
     "ws": "8.23.0"
